@@ -37,6 +37,7 @@ Other entry points:
 - `.venv/bin/python scripts/run_fault_injection.py` prints both confusion tables and writes `assets/forensics_confusion.png` (easy arm) and `assets/forensics_confusion_hard.png` (hard arm).
 - `.venv/bin/python scripts/quat_failure_region.py` sweeps clean wxyz rotation angles and prints where the quaternion detector misfires.
 - `.venv/bin/python -m symbiont_data` lists built-in embodiments with fingerprints.
+- `.venv/bin/python scripts/real_data_report.py` runs the forensics on the downloaded real dataset (see **Real data**). Without the data it prints `data not found: download steps in README` and exits 0.
 
 ## Feature checklist
 
@@ -62,6 +63,7 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] `stats.json` read-back test against the data (`test_stats_json_matches_data`)
 - [ ] Validation against the `lerobot` library: not installed. `pip install --dry-run lerobot` resolved lerobot 0.7.1 and would pull torch 2.15.0, torchvision, opencv-python-headless and others; no numpy or pandas re-pin was listed. Kept as LeRobot-v3-style, not validated.
 - [x] Synthetic smooth episode generator (`make_episode`)
+- [x] Real LeRobot v3.0 reader `read_lerobot_v3` (list-typed columns, optional `observation.ee_quat`, episode boundaries from `meta/episodes` with cross-checks, clear errors for missing data or other versions). Tests use `write_v3` output; one test runs on the real dataset and skips when it is absent (`tests/test_lerobot_reader.py`)
 - [ ] `videos/<cam>/chunk-XXX/file-YYY.mp4` (no video directory is written)
 - [ ] Canonical Parquet+JSON format (separate from LeRobot layout)
 - [ ] RLDS/OXE mirror adapter
@@ -74,6 +76,9 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] Unit drift, degrees-as-radians only, against joint limits; median over joints of p99 |q| (a single glitch row does not flag). Radians-as-degrees is not checked (`tests/test_checks.py`)
 - [x] Timestamp non-monotonic, duplicate, and dropped-frame detection (a step over `gap_factor` x median counts at least one dropped frame)
 - [x] Non-finite value counter
+- [x] Registry-aware unit conversion `limits_in_unit` (registry limits rad to deg; `so101_6dof` itself is unchanged)
+- [x] State-vs-action lag search `state_action_lag` (`tests/test_checks.py`)
+- [x] Real-data forensics report `scripts/real_data_report.py` (`tests/test_real_report.py`)
 - [x] Geodesic SLERP resampler with antipodal shortest path (`tests/test_quaternion.py`)
 - [x] Fault-injection benchmark, 4 bug types, easy arm (circular) and hard arm (`scripts/smoke.py`, `scripts/run_fault_injection.py`)
 - [ ] Antipodal sign-flip detection (SLERP handles it, no detector)
@@ -122,8 +127,8 @@ Commands and output, copied from the run:
 
 ```
 $ .venv/bin/python -m pytest -q
-............................                                             [100%]
-28 passed in 0.58s
+....................................... [100%]
+39 passed in 4.00s
 
 $ .venv/bin/python scripts/smoke.py
 roundtrip ok: so101_6dof episodes=4 frames=800
@@ -182,6 +187,58 @@ seed=0 T=200 streams_per_angle=500 declared=wxyz (all clean)
 
 Clean streams are never flagged up to 90 degrees. From 100 degrees the false-positive rate rises to about a third. Past 120 degrees the detector abstains on about two thirds of streams, and the remaining third are false `swapped` verdicts. The pinned test `test_known_failure_clean_150deg_stream_flagged` locks this in.
 
+## Real data
+
+Source: [`lerobot/svla_so101_pickplace`](https://huggingface.co/datasets/lerobot/svla_so101_pickplace), a LeRobot v3.0 dataset. The license is Apache-2.0 as stated by the dataset owner; this repo did not re-check it on the Hub page. The data is not committed (`/data/` is gitignored). Only `data/*` and `meta/*` are fetched, so the camera videos are not downloaded and are not read.
+
+Download:
+
+```bash
+hf download lerobot/svla_so101_pickplace --repo-type dataset --include "data/*" --include "meta/*" --local-dir data/svla_so101_pickplace
+```
+
+Run the report (`.venv/bin/python scripts/real_data_report.py`). Output, copied from the run:
+
+```
+dataset: data/svla_so101_pickplace  codebase_version=v3.0  robot_type=so100_follower  fps=30
+episodes=50 frames=11939 tasks=['pink lego brick into the transparent box']
+check                       result
+joint names                 match so101_6dof (after stripping .pos)
+robot_type vs registry      info.json says 'so100_follower'; registry id 'so101_6dof' (reported, not a bug)
+non-finite values           0 (state, action, timestamp)
+unit vs rad limits          ratio 51.12 (threshold 1.5) -> flagged=True (expected: values are degrees, so the rad expectation fires)
+unit vs deg limits          ratio 0.89 -> flagged=False -> degrees (consistent with so101 registry limits converted to degrees)
+per joint (degrees; limits are registry nominal values converted rad->deg):
+  joint               min      max   p99|q|   lim lo   lim hi  out-of-lim
+  shoulder_pan     -92.65    88.10    87.86  -110.01   110.01           0
+  shoulder_lift    -98.91     8.79    98.83  -100.27   100.27           0
+  elbow_flex        16.81    99.37    99.28   -96.83    96.83        4175
+  wrist_flex        34.04    98.64    95.73   -95.11    95.11         185
+  wrist_roll       -92.28   -20.20    92.19  -156.99   162.72           0
+  gripper            1.21    32.68    31.07     0.00   100.27           0
+timestamp non-monotonic     0
+timestamp duplicates        0
+timestamp dropped frames    0 (episodes flagged: 0)
+dt vs 1/fps                 median dt 0.033333s (1/fps=0.033333), max |dt-1/fps| 5.09e-07s (float32 timestamps)
+episode start t0            max |t[0]| 0.00e+00s
+action vs state lag         best k=4 frames (133 ms); mean MAE lag0=2.968 deg, lag4=0.861 deg
+  per-episode best k        min 4 / median 4 / max 4 frames; histogram {4: 50}
+  gripper best k            4 frames; MAE lag0=2.336, best=1.549
+  per-joint best k          {'shoulder_pan': 4, 'shoulder_lift': 4, 'elbow_flex': 4, 'wrist_flex': 4, 'wrist_roll': 4, 'gripper': 4}
+frames per episode          min 183 / median 230 / max 306
+duration s per episode      min 6.10 / median 7.68 / max 10.20 (frames / fps)
+```
+
+What the run shows:
+
+- Joint values are consistent with degrees. `info.json` declares no units; the degree reading comes from the task brief and from the ratio below. Against the registry limits in radians, the rad check flags (ratio 51.12). That is expected for degree data and is not a bug. Against the same limits converted to degrees, the ratio is 0.89 and the check passes.
+- The registry limits are nominal, not calibrated. Measured values exceed them on `elbow_flex` (4175 of 11939 frames) and `wrist_flex` (185 frames). These are reported as-is and not classified as errors.
+- No NaN values, no non-monotonic or duplicate timestamps, no dropped frames. Timestamp steps match 1/30 s to 5.09e-07 s, which is float32 precision.
+- Observed state follows action with a lag: the lag that minimizes MAE is 4 frames (133 ms) in all 50 episodes, for every joint. Mean MAE over joints is 2.968 deg at lag 0 and 0.861 deg at lag 4.
+- `info.json` declares `robot_type` `so100_follower`. The joint names match `so101_6dof` after stripping `.pos`. The report notes the difference and does not call it a bug.
+- The dataset has no `observation.ee_quat` column, so the quaternion detectors were not run on it.
+- Not validated against the `lerobot` library. All numbers come from this one dataset and one task.
+
 ## External runtime status
 
 | Runtime | Status here |
@@ -203,5 +260,7 @@ src/symbiont_data/forensics/fault_injection.py  inject(), detect_all(), make_cor
 scripts/smoke.py                           end-to-end check (easy arm gated, hard arm reported)
 scripts/run_fault_injection.py             benchmark tables and PNGs
 scripts/quat_failure_region.py             quaternion misfire sweep over clean rotation angles
+src/symbiont_data/ingest/lerobot_reader.py  read_lerobot_v3() (real LeRobot v3.0 files)
+scripts/real_data_report.py                real-data forensics report (exit 0 if data absent)
 tests/                                     pytest suite
 ```

@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from symbiont_data.forensics.checks import count_nonfinite, detect_timestamp_issues, detect_unit_drift
 from symbiont_data.ingest.synthetic import make_episode
@@ -84,3 +85,28 @@ def test_gap_factor_below_rounding_still_counts():
     steps[50] = 0.13  # 1.3x median, over gap_factor 1.2: counted as one missing frame, not silently 0
     r = detect_timestamp_issues(_from_steps(steps), gap_factor=1.2)
     assert r.dropped_frames == 1 and r.flagged
+
+
+def test_limits_in_unit_converts_registry_rad_to_deg():
+    from symbiont_data.forensics.checks import limits_in_unit
+
+    emb = get("so101_6dof")
+    np.testing.assert_allclose(limits_in_unit(emb, "rad"), emb.joint_limits)
+    np.testing.assert_allclose(limits_in_unit(emb, "deg")[5], (0.0, np.rad2deg(1.75)))
+    with pytest.raises(ValueError):
+        limits_in_unit(emb, "m")
+
+
+def test_state_action_lag_finds_known_shift():
+    from symbiont_data.forensics.checks import state_action_lag
+
+    rng = np.random.default_rng(0)
+    pairs = []
+    for _ in range(3):
+        s = np.cumsum(rng.normal(size=(200, 2)), axis=0)
+        a = np.concatenate([s[3:], np.repeat(s[-1:], 3, axis=0)])  # action leads state by 3 frames
+        pairs.append((s, a))
+    mae = state_action_lag(pairs, max_lag=6)
+    assert mae.shape == (7, 2)
+    assert np.all(mae.argmin(axis=0) == 3)
+    assert np.all(mae[3] < 1e-12)

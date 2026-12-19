@@ -59,3 +59,35 @@ def detect_timestamp_issues(t, gap_factor: float = 1.5) -> TimestampReport:
 
 def count_nonfinite(*arrays) -> int:
     return int(sum(np.size(a) - np.count_nonzero(np.isfinite(np.asarray(a, dtype=float))) for a in arrays))
+
+
+def limits_in_unit(emb, unit: str) -> np.ndarray:
+    """Registry joint limits (stored in emb.units['angle']) converted to 'rad' or 'deg'."""
+    lim = np.asarray(emb.joint_limits, dtype=float)
+    src = emb.units["angle"]
+    if src == unit:
+        return lim
+    if (src, unit) == ("rad", "deg"):
+        return np.rad2deg(lim)
+    if (src, unit) == ("deg", "rad"):
+        return np.deg2rad(lim)
+    raise ValueError(f"cannot convert angle limits from {src!r} to {unit!r}")
+
+
+def state_action_lag(pairs, max_lag: int = 15) -> np.ndarray:
+    """Mean |action[t] - state[t+k]| per lag k and joint, pooled over (state, action) episode pairs.
+
+    Shape (max_lag+1, dof). Pairs never cross episode boundaries. Needs every episode longer than max_lag.
+    """
+    tot, cnt = None, np.zeros(max_lag + 1)
+    for s, a in pairs:
+        s, a = np.asarray(s, dtype=float), np.asarray(a, dtype=float)
+        if tot is None:
+            tot = np.zeros((max_lag + 1, s.shape[1]))
+        for k in range(max_lag + 1):
+            d = np.abs(a[: len(a) - k] - s[k:])
+            tot[k] += d.sum(axis=0)
+            cnt[k] += len(d)
+    if tot is None or not np.all(cnt > 0):
+        raise ValueError("no usable (state, action) pairs for the requested max_lag")
+    return tot / cnt[:, None]
