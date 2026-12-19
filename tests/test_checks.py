@@ -1,0 +1,45 @@
+import numpy as np
+
+from symbiont_data.forensics.checks import count_nonfinite, detect_timestamp_issues, detect_unit_drift
+from symbiont_data.ingest.synthetic import make_episode
+from symbiont_data.registry import get
+
+
+def test_unit_drift_flags_degrees_not_clean():
+    for emb_id in ("so101_6dof", "franka_panda_7dof"):
+        emb = get(emb_id)
+        for seed in range(8):
+            q = make_episode(emb, 200, seed=seed)["q"]
+            assert not detect_unit_drift(q, emb.joint_limits).flagged
+            v = detect_unit_drift(np.rad2deg(q), emb.joint_limits)
+            assert v.flagged and v.suspected_unit == "deg" and v.ratio > 10
+
+
+def test_timestamp_clean_uniform_not_flagged():
+    t = np.arange(300) / 30.0
+    r = detect_timestamp_issues(t)
+    assert not r.flagged and r.dropped_frames == 0
+
+
+def test_timestamp_dropout_counted():
+    t = np.arange(300) / 30.0
+    keep = np.ones(300, bool)
+    keep[100:103] = False  # 3 consecutive frames dropped
+    r = detect_timestamp_issues(t[keep])
+    assert r.flagged and r.dropped_frames == 3
+
+
+def test_timestamp_duplicates_and_nonmonotonic():
+    t = np.arange(50) / 10.0
+    t_dup = np.insert(t, 10, t[10])
+    assert detect_timestamp_issues(t_dup).duplicates == 1
+    t_bad = t.copy()
+    t_bad[20] = t_bad[19] - 0.01
+    assert detect_timestamp_issues(t_bad).non_monotonic >= 1
+
+
+def test_count_nonfinite():
+    q = np.zeros((10, 2))
+    q[3:5, 0] = np.nan
+    assert count_nonfinite(q) == 2
+    assert count_nonfinite(np.zeros((4, 4))) == 0

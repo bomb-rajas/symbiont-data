@@ -1,0 +1,162 @@
+# SymbiontData
+
+A robotics dataset harmonizer that pairs a typed embodiment registry with forensic detectors for silent data bugs (quaternion convention swaps, unit drift, NaN bursts, timestamp dropouts), tested against a seeded fault-injection benchmark.
+
+Status: Phase A vertical slice. Most of the planned scope is not implemented yet; see the checklist below.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    REG[Embodiment registry]:::done --> SYN[Synthetic generator]:::done
+    SYN --> V3[LeRobot v3.0 writer/reader]:::done
+    V3 --> READ[read_v3]:::done
+    READ --> DET[Forensic detectors]:::done
+    FI[Fault injection]:::done --> DET
+    DET --> BENCH[Confusion table + PNG]:::done
+    RAW[Raw teleop CSV/JSON/MCAP]:::planned --> CANON[Canonical Parquet+JSON]:::planned
+    RLDS[RLDS/OXE adapter]:::planned --> CANON
+    CANON --> DET
+    DET --> REL[Scorecard / snapshot gate / Data Card]:::planned
+    REG --> SIM[URDF/MJCF/USD parity]:::planned
+
+    classDef done fill:#d9f2d9,stroke:#2e7d32;
+    classDef planned fill:#eeeeee,stroke:#9e9e9e,stroke-dasharray: 4 3;
+```
+
+Green nodes are implemented and tested. Grey dashed nodes are planned.
+
+## Quickstart
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/python -m pytest -q && .venv/bin/python scripts/smoke.py
+```
+
+Other entry points:
+
+- `.venv/bin/python scripts/run_fault_injection.py` prints the confusion table and writes `assets/forensics_confusion.png`.
+- `.venv/bin/python -m symbiont_data` lists built-in embodiments with fingerprints.
+
+## Feature checklist
+
+Done means code and a passing test exist. Everything else is planned.
+
+**Embodiment registry**
+- [x] Immutable Pydantic v2 `Embodiment`, semver `version`, validated shapes (`tests/test_registry.py`)
+- [x] SHA-256 fingerprint over canonical JSON
+- [x] Built-ins `so101_6dof` and `franka_panda_7dof` (limits are nominal, not calibrated)
+- [x] `aloha_bimanual_14dof` (stub: placeholder names and limits)
+- [x] Quaternion convention tag (`wxyz` | `xyzw`)
+- [x] Control Hz, action space, cameras, free-text provenance
+- [ ] Built-ins `ur5e_6dof`, `companion_head_arm_ext`
+- [ ] Full ROS REP 103 frame tree (only a `base_frame` string field exists)
+- [ ] Unit validation and structured provenance (`units` is a stored dict, not checked)
+- [ ] Sensor modality schema
+
+**Ingest**
+- [x] LeRobotDataset v3.0 writer and reader, no videos (`tests/test_lerobot_v3.py`)
+- [x] `meta/info.json`, `meta/stats.json`, `meta/tasks.parquet`, `meta/episodes/chunk-000/file-000.parquet`, `data/chunk-000/file-000.parquet`
+- [x] Synthetic smooth episode generator (`make_episode`)
+- [ ] `videos/<cam>/chunk-XXX/file-YYY.mp4` (no video directory is written)
+- [ ] Canonical Parquet+JSON format (separate from LeRobot layout)
+- [ ] RLDS/OXE mirror adapter
+- [ ] Raw teleop CSV/JSON/MCAP ingester
+- [ ] Multi-embodiment generator beyond the two exercised registry entries
+
+**Forensics**
+- [x] Quaternion component-order detection, scalar-dominance heuristic (`tests/test_quaternion.py`)
+- [x] Quaternion swap fix (`fix_quat_swap`)
+- [x] Unit drift, degrees vs radians against joint limits (`tests/test_checks.py`)
+- [x] Timestamp non-monotonic, duplicate, and dropped-frame detection
+- [x] Non-finite value counter
+- [x] Geodesic SLERP resampler with antipodal shortest path (`tests/test_quaternion.py`)
+- [x] Fault-injection benchmark, 4 bug types (`scripts/smoke.py`, `scripts/run_fault_injection.py`)
+- [ ] Antipodal sign-flip detection (SLERP handles it, no detector)
+- [ ] Non-unit quaternion flagging (deviation is computed in the verdict, not flagged)
+- [ ] Frame and gimbal-lock audit
+- [ ] Unit drift for mm/m and s/ms/ns
+- [ ] Timestamp skew and jitter
+- [ ] Deterministic resampler for non-quaternion signals
+- [ ] 12-bug benchmark with repair RMSE (only 4 bug types exist)
+
+**Release**
+- [ ] Quality scorecard
+- [ ] Snapshot validator with PASS/WARN/BLOCK JSON and exit code
+- [ ] SHA-256 manifest
+- [ ] Lineage DAG
+- [ ] Data Card
+- [ ] Dataset diff
+
+**Sim parity**
+- [ ] RobotModelIR
+- [ ] URDF, MJCF, and USDA readers and writers
+- [ ] Inertia validity checks
+- [ ] FK parity and planted-divergence test
+
+## Design notes
+
+**Quaternion detection.** The original plan was to choose the component order by geodesic step-size smoothness. That cannot work: permuting components is an isometry of S^3, so every consecutive geodesic angle is identical under both readings. The detector instead checks scalar dominance: the true scalar part is the largest-magnitude component when the rotation is within about 90 degrees of identity. This is a documented shortcut. It will misfire on large rotations, so it should be upgraded to a forward-kinematics check once `sim_parity` exists.
+
+**Quaternion conventions.** SciPy stores quaternions as xyzw. The detectors and the SLERP resampler convert to xyzw internally and convert back to the declared convention on output.
+
+| Library / context | Component order | Notes |
+|---|---|---|
+| SciPy `Rotation`, `Slerp` | xyzw | Used internally here |
+| ROS 2 (`geometry_msgs`, tf2) | xyzw | Registry default for `franka_panda_7dof` |
+| MuJoCo | wxyz | `so101_6dof` declares wxyz |
+| Eigen constructor | wxyz | Internal storage is xyzw |
+
+**Synthetic data caveat.** The generator produces rotations within about 50 degrees of identity, which is the regime the scalar-dominance detector assumes. The perfect benchmark scores below therefore show the detectors work on data that matches their assumptions. They do not establish performance on real teleoperation logs.
+
+## Verified results
+
+Run on this machine with Python 3.13.11. Seed is 0 for the smoke run and for the benchmark. The git SHA is in the commit: see commit.
+
+Commands and output, copied from the run:
+
+```
+$ .venv/bin/python -m pytest -q
+................                                                         [100%]
+16 passed in 1.11s
+
+$ .venv/bin/python scripts/smoke.py
+roundtrip ok: so101_6dof episodes=4 frames=800
+roundtrip ok: franka_panda_7dof episodes=4 frames=800
+corpus: 100 episodes, 50 corrupted, seed=0
+bug                   TP   FP   FN   TN    prec  recall      F1     FPR
+quat_swap             14    0    0   86   1.000   1.000   1.000   0.000
+deg_rad               12    0    0   88   1.000   1.000   1.000   0.000
+nan_burst              9    0    0   91   1.000   1.000   1.000   0.000
+timestamp_dropout     15    0    0   85   1.000   1.000   1.000   0.000
+OVERALL               50    0    0  350   1.000   1.000   1.000   0.000
+smoke PASS
+$ echo $?
+0
+```
+
+Smoke wall time: 0.641 s (`time` on `scripts/smoke.py`, same run).
+
+The benchmark figure is `assets/forensics_confusion.png`. Its numbers match the table above.
+
+## External runtime status
+
+| Runtime | Status here |
+|---|---|
+| MuJoCo | Not run. Not installed. Optional extra `mujoco` declared, no code. Planned. |
+| Isaac Sim | Not run. No code. Planned. |
+| OpenUSD | Not run. Optional extra `usd` declared, no code. Planned. |
+| RLDS TFRecord | Not run. No reader. Planned. |
+
+## Layout
+
+```
+src/symbiont_data/registry/__init__.py     Embodiment model, fingerprint, built-ins, get()
+src/symbiont_data/ingest/synthetic.py      make_episode()
+src/symbiont_data/ingest/lerobot_v3.py     write_v3(), read_v3()
+src/symbiont_data/forensics/quaternion.py  detect_quat_swap(), fix_quat_swap(), slerp_resample()
+src/symbiont_data/forensics/checks.py      detect_unit_drift(), detect_timestamp_issues(), count_nonfinite()
+src/symbiont_data/forensics/fault_injection.py  inject(), detect_all(), make_corpus(), evaluate()
+scripts/smoke.py                           end-to-end check
+scripts/run_fault_injection.py             benchmark table and PNG
+tests/                                     pytest suite
+```
