@@ -3,17 +3,20 @@ and exits 1 when there is any (exit 0 prints PASS).
 
 usage: release_check.py build <dataset_root> <out_dir> <source_dataset> <source_revision> [--parent SHA256]
        release_check.py check <dataset_root> <out_dir>
+       release_check.py diff <dataset_a> <dataset_b>     (prints the dataset diff as JSON)
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
+from symbiont_data.release.diff import diff_datasets  # noqa: E402
 from symbiont_data.release.gate import build_release, check_release  # noqa: E402
 
 
@@ -29,7 +32,13 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check")
     c.add_argument("root")
     c.add_argument("out")
+    d = sub.add_parser("diff")
+    d.add_argument("a")
+    d.add_argument("b")
     a = ap.parse_args(argv)
+    if a.cmd == "diff":
+        print(json.dumps(diff_datasets(a.a, a.b), indent=2, sort_keys=True, default=str))
+        return 0
     if a.cmd == "build":
         m = build_release(a.root, a.out, a.source_dataset, a.source_revision, a.parent)
         print(f"built: files={len(m['files'])} manifest_sha256={m['manifest_sha256']}")
