@@ -2,7 +2,7 @@
 
 A robotics dataset harmonizer that pairs a typed embodiment registry with forensic detectors for silent data bugs (quaternion convention swaps, unit drift, NaN bursts, timestamp dropouts), tested against a seeded fault-injection benchmark.
 
-Status: Phase A vertical slice. Most of the planned scope is not implemented yet; see the checklist below.
+Status: vertical slice. Ticked checklist items have code and a passing test; unticked items are not built, and each unticked item says why.
 
 ## Pipeline
 
@@ -14,11 +14,13 @@ flowchart LR
     READ --> DET[Forensic detectors]:::done
     FI[Fault injection]:::done --> DET
     DET --> BENCH[Confusion table + PNG]:::done
-    RAW[Raw teleop CSV/JSON/MCAP]:::planned --> CANON[Canonical Parquet+JSON]:::planned
-    RLDS[RLDS/OXE adapter]:::planned --> CANON
+    RAW[Raw teleop CSV/JSON/MCAP]:::done --> CANON[Canonical Parquet+JSON]:::planned
+    RLDS[RLDS-style npz adapter]:::done --> V3
     CANON --> DET
-    DET --> REL[Scorecard / snapshot gate / Data Card]:::planned
-    REG --> SIM[URDF/MJCF/USD parity]:::planned
+    DET --> REL[Release gate + Data Card + lineage DAG]:::done
+    REL --> DIFF[Dataset diff]:::done
+    REL --> SCORE[Quality scorecard]:::planned
+    REG --> SIM[URDF/MJCF/USDA parity + FK audit]:::done
 
     classDef done fill:#d9f2d9,stroke:#2e7d32;
     classDef planned fill:#eeeeee,stroke:#9e9e9e,stroke-dasharray: 4 3;
@@ -38,6 +40,8 @@ Other entry points:
 - `.venv/bin/python scripts/quat_failure_region.py` sweeps clean wxyz rotation angles and prints where the quaternion detector misfires.
 - `.venv/bin/python -m symbiont_data` lists built-in embodiments with fingerprints.
 - `.venv/bin/python -m symbiont_data.forensics.bug_suite` prints the nine-bug precision/recall tables on synthetic episodes and, if downloaded, the real svla episodes.
+- `.venv/bin/python scripts/parity_demo.py` audits the placeholder 6-DoF arm across URDF, MJCF and USDA, runs the live MuJoCo cross-check, and plants three divergences (needs the `mujoco` extra: `pip install -e '.[dev,mujoco]'`).
+- `.venv/bin/python scripts/release_check.py diff <dataset_a> <dataset_b>` prints the episode, joint-drift and schema diff as JSON.
 - `.venv/bin/python scripts/real_data_report.py` runs the forensics on the downloaded real dataset (see **Real data**). Without the data it prints `data not found: download steps in README` and exits 0.
 
 ## Feature checklist
@@ -68,7 +72,7 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] Real LeRobot v3.0 reader `read_lerobot_v3` (list-typed columns, optional `observation.ee_quat`, episode boundaries from `meta/episodes` with cross-checks, clear errors for missing data or other versions). Tests use `write_v3` output; one test runs on the real dataset and skips when it is absent (`tests/test_lerobot_reader.py`)
 - [x] `videos/<cam>/chunk-XXX/file-YYY.mp4` read by `forensics/video.py` (ffprobe + ffmpeg CLI; checks only, nothing is written)
 - [ ] Canonical Parquet+JSON format (separate from LeRobot layout)
-- [x] RLDS/OXE step-schema mirror over an npz layout (`ingest/rlds.py`, `tests/test_ingest_rlds.py`). Checks is_first/is_last/is_terminal and language_instruction, converts to LeRobot v3 via `write_v3`, and refuses actions that are not the next observation/state. Assumes t = step index / control Hz (RLDS steps carry no timestamps) and that `observation/ee_quat` is already in the embodiment's convention. Real TFRecord reading is NOT built: no tensorflow, and `.tfrecord` files are refused.
+- [x] RLDS-style npz adapter (RLDS/OXE step-schema mirror over an npz layout, not TFRecord; `ingest/rlds.py`, `tests/test_ingest_rlds.py`). Checks is_first/is_last/is_terminal and language_instruction, converts to LeRobot v3 via `write_v3`, and refuses actions that are not the next observation/state. Assumes t = step index / control Hz (RLDS steps carry no timestamps) and that `observation/ee_quat` is already in the embodiment's convention. Real TFRecord reading is NOT built: no tensorflow, and `.tfrecord` files are refused.
 - [x] Raw teleop CSV/JSON/MCAP ingester (`ingest/teleop_csv.py`, `tests/test_ingest_teleop.py`). Angle and time units must be declared, never inferred; deg and ms are converted and flagged. Schema problems (missing joint column, non-numeric cell, ragged row, bad unit) raise. NaN, non-increasing time and out-of-limit samples are kept and flagged, not repaired, so forensics still sees them. The gripper is a joint column converted with `angle_unit`; percent or mm gripper logs are not converted. Teleop episodes carry no `ee_quat`, so they cannot yet be written to LeRobot v3. MCAP needs the `teleop` extra (`mcap`) and reads JSON payloads only. Asynchronous multi-rate alignment is not built.
 - [ ] Multi-embodiment generator beyond the two exercised registry entries
 
@@ -94,23 +98,27 @@ Done means code and a passing test exist. Everything else is planned.
 - [ ] Quaternion misfire fix for rotations past 90 deg (needs an FK or range prior, not a threshold change)
 
 **Release**
-- [ ] Quality scorecard
-- [ ] Snapshot validator with PASS/WARN/BLOCK JSON and exit code
+- [ ] Quality scorecard: not built. The gate has no scorecard and no WARN tier, only PASS or BLOCK.
+- [ ] Snapshot validator with PASS/WARN/BLOCK JSON and exit code: not built. `release_check.py` prints text `BLOCK:` lines, `PASS` or `FAIL`, and exits 1 on any issue; there is no WARN tier and no JSON output.
 - [x] SHA-256 manifest with lineage record (`release/manifest.py`, `tests/test_release_manifest.py`)
-- [x] Release gate: manifest match, forensics non-finite/timestamp check, card fields; exit 1 on any issue (`release/gate.py`, `scripts/release_check.py`, `tests/test_release_gate.py`)
-- [ ] Lineage DAG
+- [x] Release gate: manifest match, forensics non-finite/timestamp check, card fields, lineage DAG and lineage hash; exit 1 on any issue (`release/gate.py`, `scripts/release_check.py`, `tests/test_release_gate.py`)
+- [x] Lineage DAG: source nodes, transform chain, seed, repair actions, git SHA, graphlib cycle check, record hash (`release/lineage.py`, `tests/test_release_lineage.py`). Steps are passed through the Python API (`build_release(..., steps=, seed=, repairs=)`), not the CLI.
 - [x] Data Card from `info.json` and the forensics summary (`release/datacard.py`)
-- [ ] Dataset diff
+- [x] Dataset diff: episodes added, removed, changed by index and content hash; KS statistic and Wasserstein distance per joint on `observation.state`; schema diff of features and fps (`release/diff.py`, `tests/test_release_diff.py`)
 
 **Sim parity**
-- [ ] RobotModelIR
-- [ ] URDF, MJCF, and USDA readers and writers
-- [ ] Inertia validity checks
-- [ ] FK parity and planted-divergence test
+- [x] `RobotModelIR` dataclasses: links with mass, COM and 3x3 inertia; revolute, prismatic and fixed joints with origin, axis and limits (`sim_parity/ir.py`)
+- [x] URDF reader and writer (`sim_parity/urdf.py`); MJCF reader and writer with `angle="radian"`, wxyz quaternions and `fullinertia` (`sim_parity/mjcf.py`); USDA emitter and parser for the UsdPhysics subset it writes (`sim_parity/usda.py`). Tests: `tests/test_sim_urdf.py`, `tests/test_sim_mjcf.py`, `tests/test_sim_usda.py`
+- [x] Inertia validity: symmetric, PSD eigenvalues, triangle inequality on principal moments, plus principal-moment deltas (`sim_parity/audit.py`)
+- [x] FK parity over random joint configurations with an own numpy FK, in mm and degrees; each divergence is pinned to the exact link or joint name (`tests/test_sim_audit.py`)
+- [x] Live MuJoCo FK and inertia cross-check (`sim_parity/mujoco_check.py`, extra `mujoco`); runs here against mujoco 4.2.0 and is not skipped
+- [ ] Real `pxr` / `usd-core` USD: not used. The own parser handles only the subset it emits (shortcut noted in code).
+- [ ] Format-specific fields: effort and velocity limits are not in MJCF or the USDA subset, and MJCF drops fixed-joint names. The audit compares a field only when both sides carry it, so these are not checked.
+- [ ] Real robot assets: the fixture is a placeholder arm with placeholder geometry, not a calibrated or vendor model.
 
 ## Design notes
 
-**Quaternion detection.** The original plan was to choose the component order by geodesic step-size smoothness. That cannot work: permuting components is an isometry of S^3, so every consecutive geodesic angle is identical under both readings. The detector instead checks scalar dominance: the true scalar part is the largest-magnitude component when the rotation is within about 90 degrees of identity. This is a documented shortcut. If the two hypotheses' scalar-dominance fractions differ by less than 0.1 (`UNDECIDABLE_GAP`), the verdict is `undecidable` and no guess is made. The verdict does not fix the misfire. Clean wxyz streams past about 90 degrees are still reported as `swapped`, as the measurement below shows. Upgrade to a forward-kinematics check once `sim_parity` exists.
+**Quaternion detection.** The original plan was to choose the component order by geodesic step-size smoothness. That cannot work: permuting components is an isometry of S^3, so every consecutive geodesic angle is identical under both readings. The detector instead checks scalar dominance: the true scalar part is the largest-magnitude component when the rotation is within about 90 degrees of identity. This is a documented shortcut. If the two hypotheses' scalar-dominance fractions differ by less than 0.1 (`UNDECIDABLE_GAP`), the verdict is `undecidable` and no guess is made. The verdict does not fix the misfire. Clean wxyz streams past about 90 degrees are still reported as `swapped`, as the measurement below shows. `sim_parity/fk.py` now provides forward kinematics, but no detector uses it yet, so the misfire is unchanged.
 
 **Quaternion conventions.** SciPy stores quaternions as xyzw. The detectors and the SLERP resampler convert to xyzw internally and convert back to the declared convention on output.
 
@@ -130,10 +138,11 @@ Run on this machine with Python 3.13.11. Seed is 0 for the smoke run and for the
 Commands and output, copied from the run:
 
 ```
-$ .venv/bin/python -m pytest -q
-........................................................................ [78%]
-....................                                                     [100%]
-92 passed in 80.75s (0:01:20)
+$ .venv/bin/python -m pytest -q -rs
+........................................................................ [ 40%]
+........................................................................ [ 80%]
+....................................                                     [100%]
+180 passed in 90.89s (0:01:30)
 
 $ .venv/bin/python scripts/smoke.py
 roundtrip ok: so101_6dof episodes=4 frames=800
@@ -157,7 +166,31 @@ smoke PASS
 
 Circular by construction; 1.000 is a regression guard, not a performance estimate.
 
-Smoke wall time, warm cache, three runs with `/usr/bin/time -p`: 0.66 s, 0.65 s, 0.64 s real. The pytest run above reports 0.58 s.
+Figures: the nine-bug suite below is the one resume-relevant overall F1. Its synthetic OVERALL F1 is 0.949 (circular for the joint-level bugs). Its real-data OVERALL F1 is 0.606 on the same 50 svla episodes used to set thresholds.
+
+Smoke wall time, three runs with `/usr/bin/time -p` after the parity and lineage work: 1.29 s, 1.27 s, 1.30 s real (earlier smoke runs measured about 0.65 s on the same machine, before the sim_parity and lineage commits; that earlier figure is not re-measured here).
+
+Sim parity demo, `.venv/bin/python scripts/parity_demo.py` (exit 0; placeholder arm, seed 0, 1000 random configurations per pair for the FK audit; the MuJoCo line is the live cross-check, mujoco 4.2.0):
+
+```
+fixture: placeholder_arm6 (placeholder geometry), 8 links, 7 joints
+URDF vs MJCF: pass=True offenders=[]
+  mass delta 0 kg; FK over 1000 samples: max pos 2.29e-13 mm, max rot 2.45e-14 deg, unexplained []
+  MuJoCo 4.2.0 FK vs own FK (a/b): max pos 4.87e-16 m / 5.69e-16 m, max rot 4.41e-14 / 4.86e-14 deg, inertia err 2.26e-17 / 2.26e-17
+URDF vs USDA: pass=True offenders=[]
+  mass delta 0 kg; FK over 1000 samples: max pos 2.29e-13 mm, max rot 2.45e-14 deg, unexplained []
+MJCF vs USDA: pass=True offenders=[]
+  mass delta 0 kg; FK over 1000 samples: max pos 0 mm, max rot 0 deg, unexplained []
+planted: URDF joint_3 axis sign flipped: pass=False offenders=['joint:joint_3']
+  mass delta 0 kg; FK over 1000 samples: max pos 908 mm, max rot 180 deg, unexplained []
+planted: MJCF link_2 mass 1.2 -> 1.3: pass=False offenders=['link:link_2']
+  mass delta 0.1 kg; FK over 1000 samples: max pos 2.29e-13 mm, max rot 2.45e-14 deg, unexplained []
+planted: MJCF link_4 ixx +0.001: pass=False offenders=['link:link_4']
+  mass delta 0 kg; FK over 1000 samples: max pos 2.29e-13 mm, max rot 2.45e-14 deg, unexplained []
+parity demo PASS
+```
+
+The placeholder arm is the only model: these numbers show that the three writers and readers agree with each other and with MuJoCo on it. They say nothing about a real robot's assets. The FK errors near 1e-13 are float round-off; the MJCF vs USDA pair reads exactly 0 (the cause was not investigated). Planted divergences are pinned to the named joint or link, and the joint_3 flip moves every downstream link (908 mm) without any other offender named.
 
 **Benchmark reading.** The easy arm is circular: its generator matches the detectors' assumptions. The hard arm is the honest number. Quaternion recall falls to 0.300 (3 of 10 labelled swaps). Of the 7 misses, 4 returned verdict `ok` and 3 returned `undecidable`. Its deg_rad recall stays at 1.000 with a 5% joint swing. This is a known gap: the arm does not test joints whose degree values stay under the 1.5x limit ratio, so it says nothing about near-zero motion. On the hard arm, quaternion false positives are 0 across the 90 episodes not labelled quat_swap (its FP column). The constant-rotation sweep below shows the misfire is real for constant rotations past 90 degrees.
 
@@ -318,16 +351,20 @@ BLOCK: changed: data/chunk-000/file-000.parquet
 FAIL: 1 issue(s)
 ```
 
-Limits: this detects accidental or unnoticed change, not tampering by someone who can rewrite the release directory (no signature). The revision is passed in by hand; the revision above is line 1 of the HF cache `*.metadata` files of the downloaded copy. `git_sha` is HEAD only, not a dirty-tree check. Tests: `.venv/bin/python -m pytest tests/test_release_manifest.py tests/test_release_gate.py tests/test_release_real.py` (real-data test skips when the data is absent).
+The lineage record now also carries the DAG and a `lineage_sha256`; the gate blocks an edited lineage. The bundle above was rebuilt after that change (same file hashes, so the manifest hash is unchanged).
+
+Limits: this detects accidental or unnoticed change, not tampering by someone who can rewrite the release directory (no signature). The revision is passed in by hand; the revision above is line 1 of the HF cache `*.metadata` files of the downloaded copy. `git_sha` is HEAD only, not a dirty-tree check. The lineage DAG records steps passed through the Python API; the CLI `build` writes a single source node. Tests: `.venv/bin/python -m pytest tests/test_release_manifest.py tests/test_release_gate.py tests/test_release_lineage.py tests/test_release_diff.py tests/test_release_real.py` (real-data test skips when the data is absent).
+
+Dataset diff: `.venv/bin/python scripts/release_check.py diff <a> <b>` prints JSON. Episodes are matched by index, and a changed episode is one whose index exists on both sides with a different content hash. Joint drift uses `ks_2samp` and `wasserstein_distance` on pooled `observation.state` columns.
 
 ## External runtime status
 
 | Runtime | Status here |
 |---|---|
-| MuJoCo | Not run. Not installed. Optional extra `mujoco` declared, no code. Planned. |
+| MuJoCo | Run here, mujoco 4.2.0 in `.venv`. Live FK and inertia cross-check in `sim_parity/mujoco_check.py`; `tests/test_sim_audit.py` runs it (not skipped). Extra `mujoco` in `pyproject.toml`. |
 | Isaac Sim | Not run. No code. Planned. |
-| OpenUSD | Not run. Optional extra `usd` declared, no code. Planned. |
-| RLDS TFRecord | Not run. No reader. Planned. |
+| OpenUSD | Not run. No `pxr` or `usd-core`. Own UsdPhysics subset parser and emitter in `sim_parity/usda.py`; the `usd` extra is declared but unused. |
+| RLDS TFRecord | Not run. No reader; RLDS-style npz adapter only (`ingest/rlds.py`). |
 
 ## Layout
 
@@ -347,5 +384,15 @@ scripts/multi_dataset_report.py            markdown table over every dataset und
 src/symbiont_data/forensics/bug_suite.py    nine-bug injectors, detectors, evaluate(); python -m entry point
 src/symbiont_data/forensics/video.py       check_videos(): ffprobe/ffmpeg frame counts, timestamps, frozen frames
 src/symbiont_data/forensics/dataset_report.py  summarize(): all numbers for one dataset
-tests/                                     pytest suite
+src/symbiont_data/release/lineage.py       build_dag(), validate_dag() (graphlib cycle check), lineage_hash()
+src/symbiont_data/release/diff.py          diff_datasets(): episode, joint-drift and schema diff
+src/symbiont_data/sim_parity/ir.py         RobotModelIR, Link, Joint dataclasses
+src/symbiont_data/sim_parity/fk.py         own numpy forward kinematics over the joint tree
+src/symbiont_data/sim_parity/urdf.py       read_urdf(), write_urdf()
+src/symbiont_data/sim_parity/mjcf.py       read_mjcf(), write_mjcf()
+src/symbiont_data/sim_parity/usda.py       write_usda(), read_usda() (UsdPhysics subset, no pxr)
+src/symbiont_data/sim_parity/audit.py      audit_parity(), inertia_problems()
+src/symbiont_data/sim_parity/mujoco_check.py  mujoco_check(): live MuJoCo FK and inertia cross-check
+scripts/parity_demo.py                     cross-format audit, live MuJoCo, three planted divergences
+tests/                                     pytest suite (tests/sim_parity_fixture.py holds the placeholder arm)
 ```
