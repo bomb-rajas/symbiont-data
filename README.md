@@ -138,11 +138,12 @@ Run on this machine with Python 3.13.11. Seed is 0 for the smoke run and for the
 Commands and output, copied from the run:
 
 ```
-$ .venv/bin/python -m pytest -q -rs
-........................................................................ [ 40%]
-........................................................................ [ 80%]
-....................................                                     [100%]
-180 passed in 90.89s (0:01:30)
+Fresh `git clone` (no `data/`, no `mcap`), `.venv/bin/python -m pytest -q`: 180 passed, 12 skipped (10 need real data under `data/`; 2 need `mcap`, which only the `teleop` extra installs; both counts from `pytest -q -rs` in a fresh clone on this machine):
+
+$ .venv/bin/python -m pytest -q
+180 passed, 12 skipped in 22.12s
+
+With the author's local `data/` (only `svla_so101_pickplace`, no videos): 187 passed, 5 skipped in 30.07s.
 
 $ .venv/bin/python scripts/smoke.py
 roundtrip ok: so101_6dof episodes=4 frames=800
