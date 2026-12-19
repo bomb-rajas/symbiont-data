@@ -68,8 +68,8 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] Real LeRobot v3.0 reader `read_lerobot_v3` (list-typed columns, optional `observation.ee_quat`, episode boundaries from `meta/episodes` with cross-checks, clear errors for missing data or other versions). Tests use `write_v3` output; one test runs on the real dataset and skips when it is absent (`tests/test_lerobot_reader.py`)
 - [x] `videos/<cam>/chunk-XXX/file-YYY.mp4` read by `forensics/video.py` (ffprobe + ffmpeg CLI; checks only, nothing is written)
 - [ ] Canonical Parquet+JSON format (separate from LeRobot layout)
-- [ ] RLDS/OXE mirror adapter
-- [ ] Raw teleop CSV/JSON/MCAP ingester
+- [x] RLDS/OXE step-schema mirror over an npz layout (`ingest/rlds.py`, `tests/test_ingest_rlds.py`). Checks is_first/is_last/is_terminal and language_instruction, converts to LeRobot v3 via `write_v3`, and refuses actions that are not the next observation/state. Assumes t = step index / control Hz (RLDS steps carry no timestamps) and that `observation/ee_quat` is already in the embodiment's convention. Real TFRecord reading is NOT built: no tensorflow, and `.tfrecord` files are refused.
+- [x] Raw teleop CSV/JSON/MCAP ingester (`ingest/teleop_csv.py`, `tests/test_ingest_teleop.py`). Angle and time units must be declared, never inferred; deg and ms are converted and flagged. Schema problems (missing joint column, non-numeric cell, ragged row, bad unit) raise. NaN, non-increasing time and out-of-limit samples are kept and flagged, not repaired, so forensics still sees them. The gripper is a joint column converted with `angle_unit`; percent or mm gripper logs are not converted. Teleop episodes carry no `ee_quat`, so they cannot yet be written to LeRobot v3. MCAP needs the `teleop` extra (`mcap`) and reads JSON payloads only. Asynchronous multi-rate alignment is not built.
 - [ ] Multi-embodiment generator beyond the two exercised registry entries
 
 **Forensics**
@@ -96,9 +96,10 @@ Done means code and a passing test exist. Everything else is planned.
 **Release**
 - [ ] Quality scorecard
 - [ ] Snapshot validator with PASS/WARN/BLOCK JSON and exit code
-- [ ] SHA-256 manifest
+- [x] SHA-256 manifest with lineage record (`release/manifest.py`, `tests/test_release_manifest.py`)
+- [x] Release gate: manifest match, forensics non-finite/timestamp check, card fields; exit 1 on any issue (`release/gate.py`, `scripts/release_check.py`, `tests/test_release_gate.py`)
 - [ ] Lineage DAG
-- [ ] Data Card
+- [x] Data Card from `info.json` and the forensics summary (`release/datacard.py`)
 - [ ] Dataset diff
 
 **Sim parity**
@@ -295,6 +296,29 @@ Honest limits:
 - Frozen-frame detection is exact byte equality on decoded frames; it does not detect near-duplicates.
 - The lag figure assumes action leads state. It has not been checked against a hardware latency measurement.
 - Not validated against the `lerobot` library. Each number comes from the one run above on these five datasets.
+
+## Release gate
+
+`scripts/release_check.py build` writes `manifest.json` (SHA-256 of every file under the dataset root, `.cache/` and `__pycache__/` excluded, plus lineage: source dataset, revision, tool version, git HEAD, parent manifest hash) and `DATACARD.md`. `check` prints one `BLOCK:` line per issue and exits 1 when the files differ from the manifest, the manifest or card was edited, a card field is missing, or the forensics find non-finite values or timestamp issues. The gate does not run the video checks.
+
+Run on `data/svla_so101_pickplace` (gitignored), output copied from the run:
+
+```
+$ .venv/bin/python scripts/release_check.py build data/svla_so101_pickplace data/release/svla_so101_pickplace lerobot/svla_so101_pickplace f641879e22172be7e8161d5e6c1503c2d2feb657
+built: files=5 manifest_sha256=bf0503194021afe8c11837c9b2073121a11bdb61dce5f56cc48f915f744458cf
+$ .venv/bin/python scripts/release_check.py check data/svla_so101_pickplace data/release/svla_so101_pickplace
+PASS
+```
+
+Tamper test: one bit flipped in `data/chunk-000/file-000.parquet` (in a scratch copy, middle byte):
+
+```
+$ .venv/bin/python scripts/release_check.py check <copy> data/release/svla_so101_pickplace
+BLOCK: changed: data/chunk-000/file-000.parquet
+FAIL: 1 issue(s)
+```
+
+Limits: this detects accidental or unnoticed change, not tampering by someone who can rewrite the release directory (no signature). The revision is passed in by hand; the revision above is line 1 of the HF cache `*.metadata` files of the downloaded copy. `git_sha` is HEAD only, not a dirty-tree check. Tests: `.venv/bin/python -m pytest tests/test_release_manifest.py tests/test_release_gate.py tests/test_release_real.py` (real-data test skips when the data is absent).
 
 ## External runtime status
 
