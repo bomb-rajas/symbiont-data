@@ -1,29 +1,17 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from sim_parity_fixture import arm6
+from sim_parity_fixture import arm6, assert_same_model
 from symbiont_data.sim_parity.audit import audit_parity
 from symbiont_data.sim_parity.fk import link_poses
 from symbiont_data.sim_parity.ir import Joint, Link, RobotModelIR
 from symbiont_data.sim_parity.urdf import read_urdf, write_urdf
 
 
-def _same(a, b):
-    for la, lb in zip(a.links, b.links):
-        assert la.name == lb.name and np.isclose(la.mass, lb.mass, rtol=0, atol=1e-15)
-        assert np.allclose(la.com, lb.com, atol=1e-15) and np.allclose(la.inertia, lb.inertia, atol=1e-15)
-    for ja, jb in zip(a.joints, b.joints):
-        assert (ja.name, ja.type, ja.parent, ja.child) == (jb.name, jb.type, jb.parent, jb.child)
-        assert np.allclose(ja.origin_xyz, jb.origin_xyz, atol=1e-15)
-        if ja.type != "fixed":  # a fixed joint has no axis; the reader's default is not meaningful
-            assert np.allclose(ja.axis, jb.axis, atol=1e-15)
-        assert ja.lower == jb.lower and ja.upper == jb.upper and ja.effort == jb.effort and ja.velocity == jb.velocity
-
-
 def test_urdf_roundtrip_equal():
     a = arm6()
     back = read_urdf(write_urdf(a))
-    _same(a, back)
+    assert_same_model(a, back)
     assert audit_parity(a, back, n_samples=50)["pass"]
 
 

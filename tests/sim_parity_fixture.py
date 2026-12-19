@@ -10,6 +10,19 @@ from scipy.spatial.transform import Rotation
 from symbiont_data.sim_parity.ir import Joint, Link, RobotModelIR
 
 
+def assert_same_model(a, b):
+    """Exact field equality for a round trip through the same format (no tolerance beyond float noise)."""
+    for la, lb in zip(a.links, b.links):
+        assert la.name == lb.name and np.isclose(la.mass, lb.mass, rtol=0, atol=1e-15)
+        assert np.allclose(la.com, lb.com, atol=1e-15) and np.allclose(la.inertia, lb.inertia, atol=1e-15)
+    for ja, jb in zip(a.joints, b.joints):
+        assert (ja.name, ja.type, ja.parent, ja.child) == (jb.name, jb.type, jb.parent, jb.child)
+        assert np.allclose(ja.origin_xyz, jb.origin_xyz, atol=1e-15)
+        if ja.type != "fixed":  # a fixed joint has no axis; the reader's default is not meaningful
+            assert np.allclose(ja.axis, jb.axis, atol=1e-15)
+        assert ja.lower == jb.lower and ja.upper == jb.upper and ja.effort == jb.effort and ja.velocity == jb.velocity
+
+
 def _inertia(mass: float, principal, rpy) -> np.ndarray:
     R = Rotation.from_euler("xyz", rpy).as_matrix()
     return R @ np.diag(mass * np.asarray(principal, float)) @ R.T
