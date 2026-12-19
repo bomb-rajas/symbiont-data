@@ -8,15 +8,18 @@ from pathlib import Path
 
 from symbiont_data.forensics.dataset_report import summarize
 from symbiont_data.release.datacard import CARD_FIELDS, card_fields, render_card
+from symbiont_data.release.lineage import lineage_hash, validate_dag
 from symbiont_data.release.manifest import build_manifest, diff_manifest, lineage
 
 MANIFEST = "manifest.json"
 CARD = "DATACARD.md"
 
 
-def build_release(root, out_dir, source_dataset: str, source_revision: str, parent_manifest_sha256: str | None = None) -> dict:
+def build_release(root, out_dir, source_dataset: str, source_revision: str, parent_manifest_sha256: str | None = None,
+                  steps: list[dict] = (), seed: int | None = None, repairs: list[str] = ()) -> dict:
     root, out = Path(root), Path(out_dir)
-    manifest = build_manifest(root, lineage(source_dataset, source_revision, parent_manifest_sha256))
+    lin = lineage(source_dataset, source_revision, parent_manifest_sha256, steps, seed, repairs)
+    manifest = build_manifest(root, lin)
     info = json.loads((root / "meta/info.json").read_text())
     card = render_card(info, summarize(root, video=False), manifest)  # raises before anything is written
     out.mkdir(parents=True, exist_ok=True)
@@ -51,6 +54,9 @@ def check_release(root, out_dir) -> list[str]:
                                                     ("tool.version", tool.get("version"))) if not v]
     if "parent_manifest_sha256" not in lin:
         issues.append("lineage missing: parent_manifest_sha256")
+    if lin and lin.get("lineage_sha256") != lineage_hash(lin):
+        issues.append("lineage edited: lineage_sha256 does not match the lineage record")
+    issues += validate_dag(lin.get("dag"))
     issues += diff_manifest(root, manifest)
     fields = card_fields(card)
     issues += [f"card field missing: {f}" for f in CARD_FIELDS if not fields.get(f)]

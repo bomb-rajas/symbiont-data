@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from symbiont_data import __version__
+from symbiont_data.release.lineage import build_dag, lineage_hash
 
 EXCLUDED_DIRS = {".cache", "__pycache__", ".git"}
 EXCLUDED_NAMES = {".DS_Store"}
@@ -43,10 +44,14 @@ def git_sha() -> str:
         return "unknown"
 
 
-def lineage(source_dataset: str, source_revision: str, parent_manifest_sha256: str | None = None) -> dict:
-    return {"source_dataset": source_dataset, "source_revision": source_revision,
-            "parent_manifest_sha256": parent_manifest_sha256,
-            "tool": {"name": "symbiont-data", "version": __version__, "git_sha": git_sha()}}
+def lineage(source_dataset: str, source_revision: str, parent_manifest_sha256: str | None = None,
+            steps: list[dict] = (), seed: int | None = None, repairs: list[str] = ()) -> dict:
+    dag = build_dag([{"dataset": source_dataset, "revision": source_revision}], steps, seed, repairs)
+    lin = {"source_dataset": source_dataset, "source_revision": source_revision,
+           "parent_manifest_sha256": parent_manifest_sha256, "dag": dag,
+           "tool": {"name": "symbiont-data", "version": __version__, "git_sha": git_sha()}}
+    lin["lineage_sha256"] = lineage_hash(lin)
+    return lin
 
 
 def build_manifest(root, lin: dict) -> dict:

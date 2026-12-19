@@ -76,7 +76,26 @@ def test_lineage_field_missing_blocks(tmp_path):
     m = json.loads((out / MANIFEST).read_text())
     del m["lineage"]["tool"]["version"]
     (out / MANIFEST).write_text(json.dumps(m))
-    assert check_release(root, out) == ["lineage missing: tool.version"]
+    issues = check_release(root, out)
+    assert "lineage missing: tool.version" in issues
+    assert "lineage edited: lineage_sha256 does not match the lineage record" in issues  # the edit is also visible
+
+
+def test_lineage_dag_is_recorded_and_tamper_is_blocked(tmp_path):
+    import json
+    root, out = _dataset(tmp_path / "ds"), tmp_path / "rel"
+    steps = [{"name": "resample", "params": {"hz": 30}}, {"name": "drop_dupes", "params": {}}]
+    m = build_release(root, out, "synthetic/so101", "rev0", steps=steps, seed=7, repairs=["dropped 1 duplicate frame"])
+    dag = m["lineage"]["dag"]
+    assert [n["kind"] for n in dag["nodes"]] == ["source", "transform", "transform"] and dag["seed"] == 7
+    assert dag["repairs"] == ["dropped 1 duplicate frame"] and len(dag["edges"]) == 2
+    assert check_release(root, out) == []
+    rec = json.loads((out / MANIFEST).read_text())
+    rec["lineage"]["dag"]["edges"].append([dag["nodes"][2]["id"], dag["nodes"][0]["id"]])  # plant a cycle
+    (out / MANIFEST).write_text(json.dumps(rec))
+    issues = check_release(root, out)
+    assert any(i.startswith("lineage edited") for i in issues)
+    assert any(i.startswith("lineage DAG has a cycle") for i in issues)
 
 
 def test_card_must_name_the_manifest_hash(tmp_path):
