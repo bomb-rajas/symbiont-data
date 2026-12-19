@@ -37,6 +37,7 @@ Other entry points:
 - `.venv/bin/python scripts/run_fault_injection.py` prints both confusion tables and writes `assets/forensics_confusion.png` (easy arm) and `assets/forensics_confusion_hard.png` (hard arm).
 - `.venv/bin/python scripts/quat_failure_region.py` sweeps clean wxyz rotation angles and prints where the quaternion detector misfires.
 - `.venv/bin/python -m symbiont_data` lists built-in embodiments with fingerprints.
+- `.venv/bin/python -m symbiont_data.forensics.bug_suite` prints the nine-bug precision/recall tables on synthetic episodes and, if downloaded, the real svla episodes.
 - `.venv/bin/python scripts/real_data_report.py` runs the forensics on the downloaded real dataset (see **Real data**). Without the data it prints `data not found: download steps in README` and exits 0.
 
 ## Feature checklist
@@ -50,7 +51,8 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] `aloha_bimanual_14dof` is a STUB (placeholder names and limits). It is excluded from the consistency test count and tested only for its STUB marker.
 - [x] Quaternion convention tag (`wxyz` | `xyzw`)
 - [x] Control Hz, action space, cameras, free-text provenance
-- [ ] Built-ins `ur5e_6dof`, `companion_head_arm_ext`
+- [x] Built-in `ur5e_6dof` (nominal limits, not datasheet-checked; `tests/test_ur5e.py`)
+- [ ] Built-in `companion_head_arm_ext`
 - [ ] Full ROS REP 103 frame tree (only a `base_frame` string field exists)
 - [ ] Unit validation and structured provenance (`units` is a stored dict, not checked)
 - [ ] Sensor modality schema
@@ -81,13 +83,14 @@ Done means code and a passing test exist. Everything else is planned.
 - [x] Real-data forensics report `scripts/real_data_report.py` (`tests/test_real_report.py`)
 - [x] Geodesic SLERP resampler with antipodal shortest path (`tests/test_quaternion.py`)
 - [x] Fault-injection benchmark, 4 bug types, easy arm (circular) and hard arm (`scripts/smoke.py`, `scripts/run_fault_injection.py`)
+- [x] Nine-bug suite (`forensics/bug_suite.py`): adds duplicate timestamps, frozen frames, gripper polarity flip, action-state lag shift and constant offset. Precision/recall on synthetic and real episodes (`tests/test_bug_suite.py`)
 - [ ] Antipodal sign-flip detection (SLERP handles it, no detector)
 - [ ] Non-unit quaternion flagging (deviation is computed in the verdict, not flagged)
 - [ ] Frame and gimbal-lock audit
 - [ ] Unit drift for mm/m and s/ms/ns
 - [ ] Timestamp skew and jitter
 - [ ] Deterministic resampler for non-quaternion signals
-- [ ] 12-bug benchmark with repair RMSE (only 4 bug types exist)
+- [ ] 12-bug benchmark with repair RMSE (9 of 12 bug types exist; no repair RMSE)
 - [ ] Quaternion misfire fix for rotations past 90 deg (needs an FK or range prior, not a threshold change)
 
 **Release**
@@ -127,8 +130,9 @@ Commands and output, copied from the run:
 
 ```
 $ .venv/bin/python -m pytest -q
-....................................... [100%]
-39 passed in 4.00s
+........................................................................ [78%]
+....................                                                     [100%]
+92 passed in 80.75s (0:01:20)
 
 $ .venv/bin/python scripts/smoke.py
 roundtrip ok: so101_6dof episodes=4 frames=800
@@ -186,6 +190,46 @@ seed=0 T=200 streams_per_angle=500 declared=wxyz (all clean)
 ```
 
 Clean streams are never flagged up to 90 degrees. From 100 degrees the false-positive rate rises to about a third. Past 120 degrees the detector abstains on about two thirds of streams, and the remaining third are false `swapped` verdicts. The pinned test `test_known_failure_clean_150deg_stream_flagged` locks this in.
+
+### Nine-bug suite
+
+Command: `.venv/bin/python -m symbiont_data.forensics.bug_suite` (seeded, 6.0 s wall in one run). The synthetic table is circular for the joint-level bugs: the injectors and detectors share the same assumptions. The real table is the honest one, but its thresholds were picked on the same 50 episodes (`OFFSET_THR` 0.1 sits above the clean maximum 0.084), so it is a calibration check, not a held-out score.
+
+```
+SYNTHETIC (100 episodes, round-robin so101_6dof/franka_panda_7dof/ur5e_6dof, rotations to 180 deg; circular for joint-level bugs; lag_ref=1)
+bug                   TP   FP   FN   TN    prec  recall      F1     FPR
+quat_swap             35   16   65  818   0.686   0.350   0.464   0.019
+deg_rad              100    0    0  834   1.000   1.000   1.000   0.000
+nan_burst            100    0    0  834   1.000   1.000   1.000   0.000
+timestamp_dropout    100    0    0  834   1.000   1.000   1.000   0.000
+duplicate_timestamp  100    0    0  834   1.000   1.000   1.000   0.000
+frozen_frames        100    0    0  834   1.000   1.000   1.000   0.000
+gripper_flip          34    0    0  900   1.000   1.000   1.000   0.000
+lag_shift            100    0    0  834   1.000   1.000   1.000   0.000
+offset_drift          98    0    2  834   1.000   0.980   0.990   0.000
+OVERALL              767   16   67 7556   0.980   0.920   0.949   0.002
+REAL svla_so101_pickplace (50 episodes; no ee_quat so quat_swap not applicable; rad limits from registry; lag_ref=4)
+bug                   TP   FP   FN   TN    prec  recall      F1     FPR
+deg_rad               50  400    0    0   0.111   1.000   0.200   1.000
+nan_burst             50    0    0  400   1.000   1.000   1.000   0.000
+timestamp_dropout     50    0    0  400   1.000   1.000   1.000   0.000
+duplicate_timestamp   50    0    0  400   1.000   1.000   1.000   0.000
+frozen_frames          1    2   49  398   0.333   0.020   0.038   0.005
+gripper_flip          48    0    2  400   1.000   0.960   0.980   0.000
+lag_shift             50    0    0  400   1.000   1.000   1.000   0.000
+offset_drift          50    0    0  400   1.000   1.000   1.000   0.000
+OVERALL              349  402   51 2798   0.465   0.873   0.606   0.126
+```
+
+Reading:
+
+- Synthetic quat_swap recall is 0.350 over random permutations, close to the smoke hard arm's 0.300. Verdicts were not split out for these cases. The classic single reorder is tested separately (`test_classic_quat_swap_is_flagged`).
+- Real frozen-frames recall is 0.020, the weakest detector. Clean real episodes hold identical state for up to 73 rows (still periods). A rule that accepts a command moving on any one joint flags all 50 clean episodes and all 50 injected ones. The strict all-joint rule gives 0 false positives on the 50 clean episodes (2 on other injected cases) but misses 49 of 50 injected freezes.
+- Real deg_rad FP is 400 of 400 negatives: every clean episode and every other injected case is flagged. The svla joint ratio on clean data is 51.1, so the unit check reads the normalised ±100 range as degrees-vs-radians drift. Radian limits against non-radian data is a unit mismatch the detector does not resolve.
+- Real gripper_flip misses 2 of 50 (the idle-gripper rule abstains on episodes whose gripper barely moves).
+- Offset drift is judged on the five arm joints only. A gripper offset is a miss by design: when the gripper was judged too, a mirrored gripper (flip) shifted the residual and produced 48 of 50 cross-flags on real data.
+- quat_swap is not applicable to real svla (no `ee_quat`), so it is excluded from the real table.
+
 
 ## Real data
 
@@ -276,6 +320,7 @@ scripts/quat_failure_region.py             quaternion misfire sweep over clean r
 src/symbiont_data/ingest/lerobot_reader.py  read_lerobot_v3() (real LeRobot v3.0 files)
 scripts/real_data_report.py                real-data forensics report (exit 0 if data absent)
 scripts/multi_dataset_report.py            markdown table over every dataset under datasets/
+src/symbiont_data/forensics/bug_suite.py    nine-bug injectors, detectors, evaluate(); python -m entry point
 src/symbiont_data/forensics/video.py       check_videos(): ffprobe/ffmpeg frame counts, timestamps, frozen frames
 src/symbiont_data/forensics/dataset_report.py  summarize(): all numbers for one dataset
 tests/                                     pytest suite

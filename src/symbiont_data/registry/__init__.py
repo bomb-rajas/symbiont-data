@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -89,7 +90,23 @@ _ALOHA = Embodiment(
     provenance="STUB: names and limits are placeholders; no real data validated.",
 )
 
-REGISTRY: dict[str, Embodiment] = {e.id: e for e in (_SO101, _FRANKA, _ALOHA)}
+_UR5E = Embodiment(
+    id="ur5e_6dof",
+    version="1.0.0",
+    dof=6,
+    joint_names=(
+        "shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint",
+        "wrist_1_joint", "wrist_2_joint", "wrist_3_joint",
+    ),
+    joint_limits=((-2 * math.pi, 2 * math.pi),) * 6,
+    quat_convention="xyzw",
+    control_hz=500.0,
+    action_space="joint_position",
+    cameras=("wrist",),
+    provenance="UR5e 6-DoF arm. Joint limits are nominal (+-2 pi, controller default), not checked against a datasheet; control rate is a recording setting.",
+)
+
+REGISTRY: dict[str, Embodiment] = {e.id: e for e in (_SO101, _FRANKA, _ALOHA, _UR5E)}
 
 
 def get(embodiment_id: str) -> Embodiment:
