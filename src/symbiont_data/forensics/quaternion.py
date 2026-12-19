@@ -16,13 +16,17 @@ def _from_xyzw(q: np.ndarray, conv: str) -> np.ndarray:
     return q[:, [3, 0, 1, 2]] if conv == "wxyz" else q
 
 
+UNDECIDABLE_GAP = 0.1  # |frac_wxyz - frac_xyzw| below this: neither order is clearly scalar-dominant
+
+
 @dataclass(frozen=True)
 class QuatVerdict:
     declared: str
-    guess: str
-    confidence: float  # 1 - min_step/max_step over the two hypotheses, in [0, 1]
+    guess: str | None  # None when verdict == "undecidable"
+    confidence: float  # 1 - min_frac/max_frac over the two hypotheses' scalar-dominance fractions, in [0, 1]
     swapped: bool
     nonunit_max_dev: float  # max | |q| - 1 | over the input rows
+    verdict: str  # "ok" | "swapped" | "undecidable"
 
 
 def detect_quat_swap(q, declared: str = "wxyz", threshold: float = 0.5) -> QuatVerdict:
@@ -30,7 +34,8 @@ def detect_quat_swap(q, declared: str = "wxyz", threshold: float = 0.5) -> QuatV
 
     Geodesic step sizes cannot discriminate: permuting components is an isometry of S^3, so every
     consecutive angle is unchanged under either reading. shortcut: assumes rotations within ~90 deg
-    of identity (scalar part is the largest component); upgrade: check FK parity against URDF in sim_parity.
+    of identity (scalar part is the largest component); clean wxyz streams start misfiring as "swapped"
+    near 100 deg (README, Quaternion detection); upgrade: check FK parity against URDF in sim_parity.
     """
     q = np.asarray(q, dtype=float)
     if q.ndim != 2 or q.shape[1] != 4 or q.shape[0] < 3:
@@ -41,12 +46,14 @@ def detect_quat_swap(q, declared: str = "wxyz", threshold: float = 0.5) -> QuatV
         "wxyz": float(np.mean(np.abs(q[:, 0]) >= np.max(np.abs(q[:, 1:]), axis=1))),
         "xyzw": float(np.mean(np.abs(q[:, 3]) >= np.max(np.abs(q[:, :3]), axis=1))),
     }
-    guess = max(frac, key=frac.get)
-    lo, hi = min(frac.values()), max(frac.values())
-    confidence = 0.0 if hi <= 0 else 1.0 - lo / hi
     nonunit = float(np.max(np.abs(np.linalg.norm(q, axis=1) - 1.0)))
+    lo, hi = min(frac.values()), max(frac.values())
+    if hi - lo < UNDECIDABLE_GAP:
+        return QuatVerdict(declared, None, 0.0, False, nonunit, "undecidable")
+    guess = max(frac, key=frac.get)
+    confidence = 1.0 - lo / hi  # hi >= UNDECIDABLE_GAP > 0 here
     swapped = guess != declared and confidence >= threshold
-    return QuatVerdict(declared, guess, confidence, swapped, nonunit)
+    return QuatVerdict(declared, guess, confidence, swapped, nonunit, "swapped" if swapped else "ok")
 
 
 def fix_quat_swap(q, declared: str, guess: str) -> np.ndarray:

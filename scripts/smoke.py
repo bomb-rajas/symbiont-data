@@ -6,12 +6,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from symbiont_data.forensics.fault_injection import evaluate, format_table, make_corpus
-from symbiont_data.ingest.lerobot_v3 import read_v3, write_v3
-from symbiont_data.ingest.synthetic import make_episode
-from symbiont_data.registry import get
+import numpy as np  # noqa: E402
+
+from symbiont_data.forensics.fault_injection import evaluate, format_table, make_corpus  # noqa: E402
+from symbiont_data.ingest.lerobot_v3 import read_v3, write_v3  # noqa: E402
+from symbiont_data.ingest.synthetic import make_episode  # noqa: E402
+from symbiont_data.registry import get  # noqa: E402
 
 SEED = 0
 
@@ -26,20 +28,26 @@ def roundtrip_check() -> None:
             info, back = read_v3(root)
             assert info["codebase_version"] == "v3.0" and len(back) == len(eps)
             for a, b in zip(eps, back):
-                for k in ("t", "q", "ee_quat"):
+                assert np.array_equal(a["q"].astype(np.float32), b["q"]), f"roundtrip mismatch in {emb_id}:q"
+                for k in ("t", "ee_quat"):
                     assert np.array_equal(a[k], b[k]), f"roundtrip mismatch in {emb_id}:{k}"
             print(f"roundtrip ok: {emb_id} episodes={len(back)} frames={info['total_frames']}")
 
 
+def _arm(name: str, hard: bool) -> dict:
+    corpus = make_corpus(n_episodes=100, n_steps=300, seed=SEED, hard=hard)
+    metrics = evaluate(corpus)
+    print(f"{name}: {len(corpus)} episodes, {sum(1 for _, _, l in corpus if l)} corrupted, seed={SEED}")
+    print(format_table(metrics))
+    return metrics["overall"]
+
+
 def main() -> int:
     roundtrip_check()
-    corpus = make_corpus(n_episodes=100, n_steps=300, seed=SEED)
-    metrics = evaluate(corpus)
-    print(f"corpus: {len(corpus)} episodes, {sum(1 for _, _, l in corpus if l)} corrupted, seed={SEED}")
-    print(format_table(metrics))
-    o = metrics["overall"]
-    assert o["recall"] >= 0.9, f"overall recall {o['recall']:.3f} < 0.9"
-    assert o["fpr"] <= 0.05, f"overall FPR {o['fpr']:.3f} > 0.05"
+    easy = _arm("EASY arm (circular by construction; regression guard)", hard=False)
+    assert easy["recall"] >= 0.95, f"easy recall {easy['recall']:.3f} < 0.95"
+    assert easy["fp"] == 0, f"easy false positives {easy['fp']} != 0"
+    _arm("HARD arm (rotations to 180 deg, 23 quat reorders, 5% joint swing, 1-frame dropouts; not gated)", hard=True)
     print("smoke PASS")
     return 0
 

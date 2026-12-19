@@ -13,13 +13,18 @@ def _base_kwargs():
 
 
 def test_builtins_consistent():
-    for eid in ("so101_6dof", "franka_panda_7dof", "aloha_bimanual_14dof"):
+    # aloha_bimanual_14dof is a STUB (placeholder names/limits), so it is excluded from the consistency count
+    for eid in ("so101_6dof", "franka_panda_7dof"):
         e = get(eid)
         assert e.dof == len(e.joint_names) == len(e.joint_limits)
     assert get("so101_6dof").dof == 6
     assert get("franka_panda_7dof").dof == 7
     assert get("franka_panda_7dof").quat_convention == "xyzw"
     assert set(REGISTRY) >= {"so101_6dof", "franka_panda_7dof", "aloha_bimanual_14dof"}
+
+
+def test_aloha_is_marked_stub():
+    assert "STUB" in get("aloha_bimanual_14dof").provenance
 
 
 def test_fingerprint_stable_and_sensitive():

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
+import math
+
 import numpy as np
 
 from symbiont_data.forensics.checks import count_nonfinite, detect_timestamp_issues, detect_unit_drift
@@ -10,14 +13,20 @@ from symbiont_data.ingest.synthetic import make_episode
 from symbiont_data.registry import Embodiment, get
 
 BUG_TYPES = ("quat_swap", "deg_rad", "nan_burst", "timestamp_dropout")
+# all 23 non-identity reorderings of 4 components; the hard arm draws from these
+_NON_IDENTITY_PERMS = [list(p) for p in itertools.permutations(range(4)) if p != (0, 1, 2, 3)]
 
 
-def inject(ep: dict, bug: str, embodiment: Embodiment, rng: np.random.Generator) -> dict:
+def inject(ep: dict, bug: str, embodiment: Embodiment, rng: np.random.Generator, hard: bool = False) -> dict:
+    """hard=True: any reordering for quat_swap, and single-frame dropouts. Easy arm keeps the original single bug."""
     out = {k: (np.array(v, copy=True) if isinstance(v, np.ndarray) else v) for k, v in ep.items()}
     T = len(out["t"])
     if bug == "quat_swap":
-        # same rotations stored in the other component order, still labelled as declared
-        perm = [1, 2, 3, 0] if embodiment.quat_convention == "wxyz" else [3, 0, 1, 2]
+        # same rotations stored in another component order, still labelled as declared
+        if hard:
+            perm = _NON_IDENTITY_PERMS[int(rng.integers(len(_NON_IDENTITY_PERMS)))]
+        else:
+            perm = [1, 2, 3, 0] if embodiment.quat_convention == "wxyz" else [3, 0, 1, 2]
         out["ee_quat"] = out["ee_quat"][:, perm]
     elif bug == "deg_rad":
         out["q"] = np.rad2deg(out["q"])
@@ -26,7 +35,7 @@ def inject(ep: dict, bug: str, embodiment: Embodiment, rng: np.random.Generator)
         start = int(rng.integers(0, T - length))
         out["q"][start:start + length] = np.nan
     elif bug == "timestamp_dropout":
-        k = int(rng.integers(1, 4))
+        k = 1 if hard else int(rng.integers(1, 4))
         start = int(rng.integers(T // 4, T - T // 4 - k))
         keep = np.ones(T, dtype=bool)
         keep[start:start + k] = False
@@ -47,19 +56,25 @@ def detect_all(ep: dict, embodiment: Embodiment) -> dict[str, bool]:
     }
 
 
-def make_corpus(n_episodes: int = 100, n_steps: int = 300, seed: int = 0):
-    """Alternate so101 / panda; half the episodes get one random bug. Returns (episode, embodiment, label)."""
+def make_corpus(n_episodes: int = 100, n_steps: int = 300, seed: int = 0, hard: bool = False):
+    """Alternate so101 / panda; half the episodes get one random bug. Returns (episode, embodiment, label).
+
+    Easy arm: rotations within ~50 deg, joints swing 80% of range, one quat order. Circular by construction:
+    the detectors' assumptions match the generator. Hard arm: rotations up to 180 deg, joints swing 5% of
+    range (degree-valued joints then sit near the limit-ratio threshold), quat reorderings from all 23 perms.
+    """
     rng = np.random.default_rng(seed)
     embs = [get("so101_6dof"), get("franka_panda_7dof")]
     corrupt = set(rng.permutation(n_episodes)[: n_episodes // 2].tolist())
+    gen = dict(joint_amp=0.05, rot_scale=math.pi / math.sqrt(3)) if hard else {}
     corpus = []
     for i in range(n_episodes):
         emb = embs[i % 2]
-        ep = make_episode(emb, n_steps, seed=seed * 10007 + i)
+        ep = make_episode(emb, n_steps, seed=seed * 10007 + i, **gen)
         label = None
         if i in corrupt:
             label = BUG_TYPES[int(rng.integers(len(BUG_TYPES)))]
-            ep = inject(ep, label, emb, rng)
+            ep = inject(ep, label, emb, rng, hard=hard)
         corpus.append((ep, emb, label))
     return corpus
 

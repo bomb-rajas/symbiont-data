@@ -57,3 +57,22 @@ def test_swap_detected_and_fixed_both_conventions():
             np.testing.assert_allclose(
                 fix_quat_swap(corrupt, declared=emb.quat_convention, guess=other), clean, atol=1e-12
             )
+
+
+def _const_stream_wxyz(axis, deg, T=200):
+    axis = np.asarray(axis, dtype=float)
+    xyzw = Rotation.from_rotvec(np.deg2rad(deg) * axis / np.linalg.norm(axis)).as_quat(canonical=True)
+    return np.tile(xyzw[[3, 0, 1, 2]], (T, 1))
+
+
+def test_known_failure_clean_150deg_stream_flagged():
+    # Pinned failure (README, Quaternion detection): a clean wxyz stream at 150 deg about a z-dominant
+    # axis is reported as swapped. Fixing this needs an FK or range prior, not a threshold tweak.
+    v = detect_quat_swap(_const_stream_wxyz([0.2, 0.3, 0.93], 150.0), declared="wxyz")
+    assert v.verdict == "swapped" and v.guess == "xyzw" and v.swapped
+
+
+def test_180deg_about_x_is_undecidable():
+    # wxyz = (0, 1, 0, 0): neither hypothesis has a dominant scalar, so the verdict abstains
+    v = detect_quat_swap(_const_stream_wxyz([1.0, 0.0, 0.0], 180.0), declared="wxyz")
+    assert v.verdict == "undecidable" and v.guess is None and not v.swapped
