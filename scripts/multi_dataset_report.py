@@ -1,6 +1,6 @@
-"""One markdown table across every LeRobot v3 dataset folder under a datasets directory. Exit 0 if none found.
+"""One markdown table across every LeRobot v3 dataset folder under a data directory. Exit 0 if none found.
 
-usage: multi_dataset_report.py [datasets_dir]   (default: the `datasets/` folder next to the repo)
+usage: multi_dataset_report.py [data_dir]   (default: the `data/` folder inside the repo)
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import numpy as np  # noqa: E402
 
 from symbiont_data.forensics.dataset_report import summarize  # noqa: E402
 
-DEFAULT_DIR = REPO.parent / "datasets"
+DEFAULT_DIR = REPO / "data"
 
 
 def _video_cell(videos) -> tuple[str, str, str, str]:

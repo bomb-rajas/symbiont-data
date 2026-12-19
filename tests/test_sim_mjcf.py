@@ -95,3 +95,34 @@ def test_urdf_mjcf_urdf_keeps_rotation_of_origin():
         Ra = Rotation.from_euler("xyz", ja.origin_rpy).as_matrix()
         Rb = Rotation.from_euler("xyz", jb.origin_rpy).as_matrix()
         assert np.allclose(Ra, Rb, atol=1e-12)
+
+
+def test_nonzero_joint_pos_is_refused_not_dropped():
+    xml = ('<mujoco><worldbody><body name="a"><inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/>'
+           '<body name="b"><joint name="j" type="hinge" pos="0 0 0.1" axis="0 0 1"/>'
+           '<inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/></body></body></worldbody></mujoco>')
+    with pytest.raises(ValueError, match="joint pos"):
+        read_mjcf(xml)
+
+
+def test_joint_on_root_body_is_refused_not_dropped():
+    xml = ('<mujoco><worldbody><body name="a"><joint name="j" type="hinge"/>'
+           '<inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/></body></worldbody></mujoco>')
+    with pytest.raises(ValueError, match="root body"):
+        read_mjcf(xml)
+
+
+def test_limited_false_without_range_is_unlimited():
+    xml = ('<mujoco><compiler angle="radian"/><worldbody><body name="a"><inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/>'
+           '<body name="b"><joint name="j" type="hinge" limited="false"/>'
+           '<inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/></body></body></worldbody></mujoco>')
+    j = read_mjcf(xml).joints[0]
+    assert (j.lower, j.upper) == (None, None)
+
+
+def test_limited_false_with_range_is_refused_not_dropped():
+    xml = ('<mujoco><compiler angle="radian"/><worldbody><body name="a"><inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/>'
+           '<body name="b"><joint name="j" type="hinge" limited="false" range="-1 1"/>'
+           '<inertial pos="0 0 0" mass="1" fullinertia="1 1 1 0 0 0"/></body></body></worldbody></mujoco>')
+    with pytest.raises(ValueError, match="limited=\"false\""):
+        read_mjcf(xml)

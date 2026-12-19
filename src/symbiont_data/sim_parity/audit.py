@@ -50,6 +50,8 @@ def _joint_diff(A, B) -> dict:
     diffs = []
     if A.type != B.type:
         diffs.append("type")
+    if A.parent != B.parent:
+        diffs.append("parent")
     if A.name and B.name and A.name != B.name:
         diffs.append("name")
     rec = {"name_a": A.name, "name_b": B.name, "type_a": A.type, "type_b": B.type}

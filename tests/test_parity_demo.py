@@ -2,6 +2,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("mujoco")  # the demo runs the live MuJoCo cross-check
+
 REPO = Path(__file__).resolve().parents[1]
 
 

@@ -40,7 +40,7 @@ Other entry points:
 - `.venv/bin/python scripts/quat_failure_region.py` sweeps clean wxyz rotation angles and prints where the quaternion detector misfires.
 - `.venv/bin/python -m symbiont_data` lists built-in embodiments with fingerprints.
 - `.venv/bin/python -m symbiont_data.forensics.bug_suite` prints the nine-bug precision/recall tables on synthetic episodes and, if downloaded, the real svla episodes.
-- `.venv/bin/python scripts/parity_demo.py` audits the placeholder 6-DoF arm across URDF, MJCF and USDA, runs the live MuJoCo cross-check, and plants three divergences (needs the `mujoco` extra: `pip install -e '.[dev,mujoco]'`).
+- `.venv/bin/python scripts/parity_demo.py` audits the placeholder 6-DoF arm across URDF, MJCF and USDA, runs the live MuJoCo cross-check, and plants three divergences (needs `mujoco`, which the `dev` extra installs; `tests/test_parity_demo.py` is skipped without it).
 - `.venv/bin/python scripts/release_check.py diff <dataset_a> <dataset_b>` prints the episode, joint-drift and schema diff as JSON.
 - `.venv/bin/python scripts/real_data_report.py` runs the forensics on the downloaded real dataset (see **Real data**). Without the data it prints `data not found: download steps in README` and exits 0.
 
@@ -108,7 +108,7 @@ Done means code and a passing test exist. Everything else is planned.
 
 **Sim parity**
 - [x] `RobotModelIR` dataclasses: links with mass, COM and 3x3 inertia; revolute, prismatic and fixed joints with origin, axis and limits (`sim_parity/ir.py`)
-- [x] URDF reader and writer (`sim_parity/urdf.py`); MJCF reader and writer with `angle="radian"`, wxyz quaternions and `fullinertia` (`sim_parity/mjcf.py`); USDA emitter and parser for the UsdPhysics subset it writes (`sim_parity/usda.py`). Tests: `tests/test_sim_urdf.py`, `tests/test_sim_mjcf.py`, `tests/test_sim_usda.py`
+- [x] URDF reader and writer (`sim_parity/urdf.py`); MJCF reader and writer with `angle="radian"`, wxyz quaternions and `fullinertia` (`sim_parity/mjcf.py`; the reader raises on a nonzero joint `pos`, a joint on the root body, or `limited="false"` with a range, rather than dropping them); USDA emitter and parser for the UsdPhysics subset it writes (`sim_parity/usda.py`). Tests: `tests/test_sim_urdf.py`, `tests/test_sim_mjcf.py`, `tests/test_sim_usda.py`
 - [x] Inertia validity: symmetric, PSD eigenvalues, triangle inequality on principal moments, plus principal-moment deltas (`sim_parity/audit.py`)
 - [x] FK parity over random joint configurations with an own numpy FK, in mm and degrees; each divergence is pinned to the exact link or joint name (`tests/test_sim_audit.py`)
 - [x] Live MuJoCo FK and inertia cross-check (`sim_parity/mujoco_check.py`, extra `mujoco`); runs here against mujoco 4.2.0 and is not skipped
@@ -272,8 +272,10 @@ Five LeRobot v3.0 datasets were used, all from the Hugging Face Hub under `lerob
 Download (the whole dataset, including `videos/`, which the video checks need; no `--include` filter):
 
 ```bash
-hf download lerobot/svla_so101_pickplace --repo-type dataset --local-dir datasets/svla_so101_pickplace
+hf download lerobot/svla_so101_pickplace --repo-type dataset --local-dir data/svla_so101_pickplace
 ```
+
+Tests and `scripts/multi_dataset_report.py` read `data/<name>` in the repo (`tests/test_real_datasets.py` also honours `SYMBIONT_DATASETS`). A copy without `videos/` makes `test_svla_videos_match_meta` skip.
 
 Single dataset: `.venv/bin/python scripts/real_data_report.py <dataset root>`. Output for `svla_so101_pickplace`, copied from the run:
 
@@ -305,7 +307,7 @@ video observation.images.up (1 file(s))
   drift / span / frozen     max drift 0.001 ms, max span err 2.66e-14 s, frozen median 0.000 max 0.000 (exact-equality lower bound)
 ```
 
-All five, one table: `.venv/bin/python scripts/multi_dataset_report.py [datasets_dir]` (default `datasets/` next to the repo). Pasted from the run:
+All five, one table: `.venv/bin/python scripts/multi_dataset_report.py <dir>` where `<dir>` holds all five dataset folders (default `data/` in the repo, which holds only `svla_so101_pickplace` here). The table below was pasted from a run over a `datasets/` folder outside the repo, before the `data/` unification:
 
 | dataset | robot_type | dof | fps | episodes | frames | non-finite | timestamp issues | action-state best k | action semantics | video streams (codec) | video count-mismatch eps | max drift ms | frozen max; video issues |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -338,7 +340,7 @@ Run on `data/svla_so101_pickplace` (gitignored), output copied from the run:
 
 ```
 $ .venv/bin/python scripts/release_check.py build data/svla_so101_pickplace data/release/svla_so101_pickplace lerobot/svla_so101_pickplace f641879e22172be7e8161d5e6c1503c2d2feb657
-built: files=5 manifest_sha256=bf0503194021afe8c11837c9b2073121a11bdb61dce5f56cc48f915f744458cf
+built: files=5 manifest_sha256=596056351569203e1c24e0fdce979f63a07b8727810ea2ea9c411e6e7c326c76
 $ .venv/bin/python scripts/release_check.py check data/svla_so101_pickplace data/release/svla_so101_pickplace
 PASS
 ```
@@ -351,11 +353,11 @@ BLOCK: changed: data/chunk-000/file-000.parquet
 FAIL: 1 issue(s)
 ```
 
-The lineage record now also carries the DAG and a `lineage_sha256`; the gate blocks an edited lineage. The bundle above was rebuilt after that change (same file hashes, so the manifest hash is unchanged).
+The lineage record carries the DAG and a `lineage_sha256`. `manifest_sha256` covers the file table and `lineage_sha256`, so editing the lineage and recomputing its own hash fails the self-hash check. The gate also requires the DAG source node to match `source_dataset`/`source_revision`. The bundle above was rebuilt after these changes (new manifest hash, same files, same PASS).
 
 Limits: this detects accidental or unnoticed change, not tampering by someone who can rewrite the release directory (no signature). The revision is passed in by hand; the revision above is line 1 of the HF cache `*.metadata` files of the downloaded copy. `git_sha` is HEAD only, not a dirty-tree check. The lineage DAG records steps passed through the Python API; the CLI `build` writes a single source node. Tests: `.venv/bin/python -m pytest tests/test_release_manifest.py tests/test_release_gate.py tests/test_release_lineage.py tests/test_release_diff.py tests/test_release_real.py` (real-data test skips when the data is absent).
 
-Dataset diff: `.venv/bin/python scripts/release_check.py diff <a> <b>` prints JSON. Episodes are matched by index, and a changed episode is one whose index exists on both sides with a different content hash. Joint drift uses `ks_2samp` and `wasserstein_distance` on pooled `observation.state` columns.
+Dataset diff: `.venv/bin/python scripts/release_check.py diff <a> <b>` prints JSON. Episodes are matched by position, not identity: removing episode 0 marks every later episode as changed. An episode hash covers `t`, `q`, `action`, `ee_quat` and `task`. Joint drift uses `ks_2samp` and `wasserstein_distance` on pooled `observation.state` columns; KS p-values are not reported because frames are autocorrelated, not independent samples. Two datasets with different joint counts raise `ValueError` instead of comparing joints by position.
 
 ## External runtime status
 
@@ -380,7 +382,7 @@ scripts/run_fault_injection.py             benchmark tables and PNGs
 scripts/quat_failure_region.py             quaternion misfire sweep over clean rotation angles
 src/symbiont_data/ingest/lerobot_reader.py  read_lerobot_v3() (real LeRobot v3.0 files)
 scripts/real_data_report.py                real-data forensics report (exit 0 if data absent)
-scripts/multi_dataset_report.py            markdown table over every dataset under datasets/
+scripts/multi_dataset_report.py            markdown table over every dataset under data/
 src/symbiont_data/forensics/bug_suite.py    nine-bug injectors, detectors, evaluate(); python -m entry point
 src/symbiont_data/forensics/video.py       check_videos(): ffprobe/ffmpeg frame counts, timestamps, frozen frames
 src/symbiont_data/forensics/dataset_report.py  summarize(): all numbers for one dataset

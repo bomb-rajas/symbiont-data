@@ -37,7 +37,7 @@ def test_identical_datasets_give_zero_drift(tmp_path):
     d = diff_datasets(a, b)
     assert d["episodes"] == {"added": [], "removed": [], "changed": [], "unchanged": 3}
     assert d["schema"] == {"fps": None, "added_features": [], "removed_features": [], "changed_features": {}}
-    assert all(v["ks"] == 0 and v["wasserstein"] == 0 and v["ks_p"] == 1 for v in d["joints"].values())
+    assert all(v["ks"] == 0 and v["wasserstein"] == 0 and set(v) == {"ks", "wasserstein"} for v in d["joints"].values())
 
 
 def test_shifting_one_joint_moves_only_that_joint(tmp_path):
@@ -76,6 +76,18 @@ def test_diff_episodes_pure():
     a = [make_episode(EMB, 10, seed=0), make_episode(EMB, 10, seed=1)]
     b = [a[0], {**a[1], "q": a[1]["q"] + 1}]
     assert diff_episodes(a, b) == {"added": [], "removed": [], "changed": [1], "unchanged": 1}
+
+
+def test_action_only_change_marks_episode_changed():
+    a = [{**e, "action": e["q"].copy()} for e in (make_episode(EMB, 10, seed=0), make_episode(EMB, 10, seed=1))]
+    b = [{**a[0], "action": a[0]["action"] + 1}, a[1]]
+    assert diff_episodes(a, b) == {"added": [], "removed": [], "changed": [0], "unchanged": 1}
+
+
+def test_joint_count_mismatch_raises():
+    from symbiont_data.release.diff import diff_joints
+    with pytest.raises(ValueError, match="joint count differs"):
+        diff_joints([{"q": np.zeros((5, 6))}], [{"q": np.zeros((5, 7))}], [])
 
 
 def test_cli_diff_prints_json(tmp_path):

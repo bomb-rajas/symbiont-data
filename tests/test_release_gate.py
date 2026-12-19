@@ -113,3 +113,45 @@ def test_build_refuses_info_without_required_keys(tmp_path):
     with pytest.raises(ValueError, match="codebase_version"):
         build_release(root, tmp_path / "rel", "synthetic/so101", "rev0")
     assert not (tmp_path / "rel" / MANIFEST).exists()
+
+
+def _forged(out, edit, also_manifest=True):
+    """Edit the lineage, then recompute lineage_sha256 (and manifest_sha256 unless also_manifest is False)."""
+    import json
+    from symbiont_data.release.lineage import lineage_hash
+    from symbiont_data.release.manifest import manifest_hash
+    m = json.loads((out / MANIFEST).read_text())
+    edit(m["lineage"])
+    m["lineage"]["lineage_sha256"] = lineage_hash(m["lineage"])
+    if also_manifest:
+        m["manifest_sha256"] = manifest_hash(m["files"], m["lineage"]["lineage_sha256"])
+    (out / MANIFEST).write_text(json.dumps(m))
+    return m
+
+
+def test_lineage_edit_with_recomputed_lineage_hash_is_caught(tmp_path):
+    root, out = _dataset(tmp_path / "ds"), tmp_path / "rel"
+    build_release(root, out, "synthetic/so101", "rev0")
+    _forged(out, lambda lin: lin.update(source_revision="rev9"), also_manifest=False)
+    issues = check_release(root, out)
+    assert any(i.startswith("manifest self-hash mismatch") for i in issues)
+
+
+def test_dag_source_must_match_recorded_source(tmp_path):
+    root, out = _dataset(tmp_path / "ds"), tmp_path / "rel"
+    old_hash = build_release(root, out, "synthetic/so101", "rev0")["manifest_sha256"]
+
+    def forge_dag(lin):
+        lin["dag"]["nodes"][0]["revision"] = "rev9"
+        lin["dag"]["nodes"][0]["id"] = "source:synthetic/so101@rev9"
+    m = _forged(out, forge_dag)
+    (out / CARD).write_text((out / CARD).read_text().replace(old_hash, m["manifest_sha256"]))
+    assert check_release(root, out) == ["lineage DAG source does not match source_dataset/source_revision"]
+
+
+def test_malformed_dag_in_record_is_reported_not_raised(tmp_path):
+    root, out = _dataset(tmp_path / "ds"), tmp_path / "rel"
+    build_release(root, out, "synthetic/so101", "rev0")
+    _forged(out, lambda lin: lin["dag"].update(edges=[["source:x"]]))
+    issues = check_release(root, out)
+    assert any(i.startswith("lineage DAG") for i in issues)

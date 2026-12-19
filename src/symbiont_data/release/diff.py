@@ -15,7 +15,7 @@ from symbiont_data.ingest.lerobot_reader import joint_names, read_lerobot_v3
 
 def episode_hash(ep: dict) -> str:
     h = hashlib.sha256(str(ep.get("task", "")).encode())
-    for k in ("t", "q", "ee_quat"):
+    for k in ("t", "q", "action", "ee_quat"):
         if k in ep:
             h.update(np.ascontiguousarray(ep[k]).tobytes())
     return h.hexdigest()
@@ -35,6 +35,7 @@ def diff_schema(a: dict, b: dict) -> dict:
 
 
 def diff_episodes(a: list[dict], b: list[dict]) -> dict:
+    """Episodes are matched by position, not identity: removing episode 0 marks every later episode as changed."""
     ha, hb = [episode_hash(e) for e in a], [episode_hash(e) for e in b]
     common = min(len(ha), len(hb))
     return {"added": list(range(len(ha), len(hb))), "removed": list(range(len(hb), len(ha))),
@@ -43,17 +44,18 @@ def diff_episodes(a: list[dict], b: list[dict]) -> dict:
 
 
 def diff_joints(a: list[dict], b: list[dict], names: list[str]) -> dict:
-    """Per-joint KS statistic/p-value and Wasserstein distance between pooled observation.state columns."""
+    """Per-joint KS statistic and Wasserstein distance between pooled observation.state columns."""
     if not a or not b:
         return {}
     qa = np.concatenate([e["q"] for e in a])
     qb = np.concatenate([e["q"] for e in b])
+    if qa.shape[1] != qb.shape[1]:  # comparing joint j of one arm with joint j of another would be meaningless
+        raise ValueError(f"joint count differs: {qa.shape[1]} vs {qb.shape[1]}; per-joint drift not computed")
     out = {}
-    for j in range(min(qa.shape[1], qb.shape[1])):
-        ks = ks_2samp(qa[:, j], qb[:, j])
+    for j in range(qa.shape[1]):
+        ks = ks_2samp(qa[:, j], qb[:, j])  # shortcut: frames are autocorrelated, no p-value; upgrade: effective sample size
         out[names[j] if j < len(names) else f"joint_{j}"] = {
-            "ks": float(ks.statistic), "ks_p": float(ks.pvalue),
-            "wasserstein": float(wasserstein_distance(qa[:, j], qb[:, j]))}
+            "ks": float(ks.statistic), "wasserstein": float(wasserstein_distance(qa[:, j], qb[:, j]))}
     return out
 
 

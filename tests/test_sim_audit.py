@@ -109,3 +109,11 @@ def test_audit_with_live_mujoco_passes():
     pytest.importorskip("mujoco")
     r = audit_parity(read_urdf(write_urdf(arm6())), read_mjcf(write_mjcf(arm6())), n_samples=50, live_mujoco=True)
     assert r["pass"] and r["mujoco"]["a"]["ok"] and r["mujoco"]["b"]["ok"]
+
+
+def test_changed_joint_parent_is_pinned_to_that_joint():
+    ir = arm6()
+    j = next(j for j in ir.joints if j.name == "joint_3")
+    j.parent = "base_link"  # re-parent: a different kinematic tree, same links
+    r = audit_parity(arm6(), ir, n_samples=20)
+    assert r["offenders"] == ["joint:joint_3"] and "parent" in r["joints"]["link_3"]["diffs"]

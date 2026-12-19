@@ -56,7 +56,12 @@ def check_release(root, out_dir) -> list[str]:
         issues.append("lineage missing: parent_manifest_sha256")
     if lin and lin.get("lineage_sha256") != lineage_hash(lin):
         issues.append("lineage edited: lineage_sha256 does not match the lineage record")
-    issues += validate_dag(lin.get("dag"))
+    dag_issues = validate_dag(lin.get("dag"))
+    issues += dag_issues
+    if not dag_issues:
+        srcs = {(n.get("dataset"), n.get("revision")) for n in lin["dag"]["nodes"] if n.get("kind") == "source"}
+        if srcs != {(lin.get("source_dataset"), lin.get("source_revision"))}:
+            issues.append("lineage DAG source does not match source_dataset/source_revision")
     issues += diff_manifest(root, manifest)
     fields = card_fields(card)
     issues += [f"card field missing: {f}" for f in CARD_FIELDS if not fields.get(f)]

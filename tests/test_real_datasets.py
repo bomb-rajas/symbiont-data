@@ -1,6 +1,6 @@
 """Real LeRobot datasets outside the repo. Each test skips when its dataset is absent.
 
-Root is SYMBIONT_DATASETS or the sibling `datasets/` folder of the repo. Nothing here touches the network.
+Root is `data/` inside the repo, or SYMBIONT_DATASETS if set. Nothing here touches the network.
 """
 
 import os
@@ -12,7 +12,7 @@ import pytest
 from symbiont_data.ingest.lerobot_reader import read_lerobot_v3
 
 REPO = Path(__file__).resolve().parents[1]
-DATASETS = Path(os.environ.get("SYMBIONT_DATASETS", REPO.parent / "datasets"))
+DATASETS = Path(os.environ.get("SYMBIONT_DATASETS", REPO / "data"))
 # name -> (dof, episodes, frames) from meta/info.json
 EXPECTED = {
     "svla_so101_pickplace": (6, 50, 11939),
@@ -43,7 +43,10 @@ def test_reader_reads_each_dataset(name):
 def test_svla_videos_match_meta():
     from symbiont_data.forensics.video import check_videos
 
-    res = check_videos(_root("svla_so101_pickplace"))
+    root = _root("svla_so101_pickplace")
+    if not (root / "videos").is_dir():
+        pytest.skip("svla_so101_pickplace has no videos/ (download the whole dataset, see README 'Real data')")
+    res = check_videos(root)
     assert set(res) == {"observation.images.side", "observation.images.up"}
     for v in res.values():
         assert v["count_mismatch_eps"] == 0 and v["episodes"] == 50 and v["issues"] == []

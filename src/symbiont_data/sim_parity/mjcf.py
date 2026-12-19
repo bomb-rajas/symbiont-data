@@ -66,14 +66,21 @@ def read_mjcf(src) -> RobotModelIR:
         jels = body.findall("joint")
         if len(jels) > 1:
             raise ValueError(f"body {name!r}: more than one joint is not supported")
+        if jels and parent is None:
+            raise ValueError(f"body {name!r}: a joint on the root body is not supported (it would be dropped)")
         if parent is not None:
             if jels:
                 je = jels[0]
+                if np.any(_vec(je.get("pos"), (0, 0, 0)) != 0):
+                    raise ValueError(f"joint {je.get('name')!r}: nonzero joint pos is not representable in the IR")
                 jtype = _HINGE_TO_TYPE.get(je.get("type", "hinge"))
                 if jtype is None:
                     raise ValueError(f"joint {je.get('name')!r}: unsupported type {je.get('type')!r}")
                 lo = up = None
-                if je.get("range") is not None:
+                if je.get("limited") == "false":
+                    if je.get("range") is not None:
+                        raise ValueError(f"joint {je.get('name')!r}: limited=\"false\" with a range; the range would be ignored")
+                elif je.get("range") is not None:
                     lo, up = (float(x) for x in je.get("range").split())
                     scale = deg if jtype == "revolute" else 1.0
                     lo, up = lo * scale, up * scale

@@ -23,7 +23,7 @@ def test_manifest_hash_is_deterministic_and_content_sensitive(tmp_path):
     root = _tree(tmp_path / "ds")
     a = build_manifest(root, lineage("src/x", "rev1"))
     b = build_manifest(root, lineage("src/x", "rev1"))
-    assert a["manifest_sha256"] == b["manifest_sha256"] == manifest_hash(a["files"])
+    assert a["manifest_sha256"] == b["manifest_sha256"] == manifest_hash(a["files"], a["lineage"]["lineage_sha256"])
     (root / "data/file-000.parquet").write_bytes(b"\x00\x01\x03")
     assert build_manifest(root, lineage("src/x", "rev1"))["manifest_sha256"] != a["manifest_sha256"]
 
@@ -43,4 +43,13 @@ def test_edited_manifest_table_fails_self_hash(tmp_path):
     root = _tree(tmp_path / "ds")
     rec = build_manifest(root, lineage("src/x", "rev1"))
     rec["files"]["meta/info.json"] = "0" * 64
+    assert diff_manifest(root, rec)[0].startswith("manifest self-hash mismatch")
+
+
+def test_manifest_hash_covers_lineage_so_a_recomputed_lineage_hash_is_caught(tmp_path):
+    from symbiont_data.release.lineage import lineage_hash
+    root = _tree(tmp_path / "ds")
+    rec = build_manifest(root, lineage("src/x", "rev1"))
+    rec["lineage"]["source_revision"] = "rev2"  # edit the lineage, then recompute its own hash
+    rec["lineage"]["lineage_sha256"] = lineage_hash(rec["lineage"])
     assert diff_manifest(root, rec)[0].startswith("manifest self-hash mismatch")

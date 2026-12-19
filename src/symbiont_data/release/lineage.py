@@ -24,10 +24,13 @@ def validate_dag(dag) -> list[str]:
     if not isinstance(dag, dict) or not isinstance(dag.get("nodes"), list) or not isinstance(dag.get("edges"), list):
         return ["lineage DAG malformed: needs nodes and edges lists"]
     ids = [n.get("id") for n in dag["nodes"] if isinstance(n, dict)]
-    if len(ids) != len(dag["nodes"]) or len(set(ids)) != len(ids):
+    if len(ids) != len(dag["nodes"]) or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
         return ["lineage DAG malformed: node ids must be unique strings"]
     if not any(n.get("kind") == "source" for n in dag["nodes"]):
         return ["lineage DAG has no source node"]
+    bad = [e for e in dag["edges"] if not (isinstance(e, list) and len(e) == 2)]
+    if bad:
+        return [f"lineage DAG malformed edge: {e!r}" for e in bad]
     issues = [f"lineage DAG edge to unknown node: {a} -> {b}" for a, b in dag["edges"] if a not in ids or b not in ids]
     if issues:
         return issues

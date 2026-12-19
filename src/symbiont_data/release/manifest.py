@@ -29,9 +29,10 @@ def file_digests(root) -> dict[str, str]:
     return out
 
 
-def manifest_hash(files: dict[str, str]) -> str:
-    """Hash of the canonical JSON of the files table, so the same tree always gives the same value."""
-    return hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+def manifest_hash(files: dict[str, str], lineage_sha256: str | None) -> str:
+    """Hash of the canonical JSON of the files table and the lineage hash, so a lineage edit changes it too."""
+    body = {"files": files, "lineage_sha256": lineage_sha256}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def git_sha() -> str:
@@ -56,7 +57,7 @@ def lineage(source_dataset: str, source_revision: str, parent_manifest_sha256: s
 
 def build_manifest(root, lin: dict) -> dict:
     files = file_digests(root)
-    return {"files": files, "manifest_sha256": manifest_hash(files), "lineage": lin}
+    return {"files": files, "manifest_sha256": manifest_hash(files, lin["lineage_sha256"]), "lineage": lin}
 
 
 def diff_manifest(root, recorded: dict) -> list[str]:
@@ -64,7 +65,8 @@ def diff_manifest(root, recorded: dict) -> list[str]:
     files = recorded.get("files")
     if not isinstance(files, dict):
         return ["manifest has no files table"]
-    if manifest_hash(files) != recorded.get("manifest_sha256"):
+    lin = recorded.get("lineage") if isinstance(recorded.get("lineage"), dict) else {}
+    if manifest_hash(files, lin.get("lineage_sha256")) != recorded.get("manifest_sha256"):
         return ["manifest self-hash mismatch: manifest.json was edited"]
     now = file_digests(root)
     issues = []
