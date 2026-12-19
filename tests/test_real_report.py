@@ -20,4 +20,7 @@ def test_report_present_data_if_downloaded():
     r = subprocess.run([sys.executable, "-I", str(SCRIPT)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "episodes=50 frames=11939" in r.stdout
-    assert "degrees (consistent with so101 registry limits converted to degrees)" in r.stdout
+    assert "rad expectation violated" in r.stdout
+    assert "degree expectation not violated" in r.stdout
+    assert "ambiguous: degrees vs normalized range (+-100)" in r.stdout
+    assert "shoulder_lift action=12" in r.stdout and "elbow_flex action=58" in r.stdout

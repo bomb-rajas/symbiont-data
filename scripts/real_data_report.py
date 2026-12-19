@@ -49,22 +49,28 @@ def main(argv: list[str]) -> int:
     print(f"{'robot_type vs registry':<28}info.json says {info['robot_type']!r}; registry id {so101.id!r} (reported, not a bug)")
     print(f"{'non-finite values':<28}{count_nonfinite(q, act, t_all)} (state, action, timestamp)")
 
-    # units: registry limits are radians; compare the data against them and against them converted to degrees
+    # units: unit is ambiguous (degrees, or a LeRobot normalized +-100 range). Registry limits are radians.
     lim_deg = limits_in_unit(so101, "deg")
     v_rad = detect_unit_drift(q, so101.joint_limits)
     v_deg = detect_unit_drift(q, lim_deg)
     print(f"{'unit vs rad limits':<28}ratio {v_rad.ratio:.2f} (threshold 1.5) -> flagged={v_rad.flagged}"
-          " (expected: values are degrees, so the rad expectation fires)")
-    deg_ok = not v_deg.flagged
+          + (" -> rad expectation violated" if v_rad.flagged else " -> rad expectation not violated"))
     print(f"{'unit vs deg limits':<28}ratio {v_deg.ratio:.2f} -> flagged={v_deg.flagged}"
-          + (" -> degrees (consistent with so101 registry limits converted to degrees)" if deg_ok else " -> INCONSISTENT"))
-    print("per joint (degrees; limits are registry nominal values converted rad->deg):")
+          + (" -> degree expectation violated" if v_deg.flagged else " -> degree expectation not violated"))
+    # normalized-range reading: frames sitting exactly on +-100, per joint (action, state)
+    at100 = {n: (int(np.sum(np.abs(act[:, j]) == 100.0)), int(np.sum(np.abs(q[:, j]) == 100.0)))
+             for j, n in enumerate(names)}
+    hits = ", ".join(f"{n} action={a} state={s}" for n, (a, s) in at100.items() if a or s) or "none"
+    print(f"{'frames at exactly +-100':<28}{hits}")
+    print(f"{'unit verdict':<28}ambiguous: degrees vs normalized range (+-100)")
+    print("per joint (limit columns: registry rad limits converted to deg; unit ambiguous, so values are raw):")
     print(f"  {'joint':<14}{'min':>9}{'max':>9}{'p99|q|':>9}{'lim lo':>9}{'lim hi':>9}{'out-of-lim':>12}")
     for j, n in enumerate(names):
         lo, hi = lim_deg[j]
         out = int(np.sum((q[:, j] < lo) | (q[:, j] > hi)))
         print(f"  {n:<14}{q[:, j].min():>9.2f}{q[:, j].max():>9.2f}{np.percentile(np.abs(q[:, j]), 99):>9.2f}"
               f"{lo:>9.2f}{hi:>9.2f}{out:>12d}")
+    print("out-of-lim counts are an artefact of the unit ambiguity (limits are in deg, data may be normalized), not a finding")
 
     # timestamps: per episode, so restarts at each episode boundary are not counted as backward steps
     reps = [detect_timestamp_issues(e["t"]) for e in eps]
@@ -81,7 +87,7 @@ def main(argv: list[str]) -> int:
     best_k = mae.mean(axis=1).argmin()
     per_ep_best = [int(state_action_lag([(e["q"], e["action"])], MAX_LAG).mean(axis=1).argmin()) for e in eps]
     print(f"{'action vs state lag':<28}best k={best_k} frames ({best_k / fps * 1000:.0f} ms); "
-          f"mean MAE lag0={mae[0].mean():.3f} deg, lag{best_k}={mae[best_k].mean():.3f} deg")
+          f"mean MAE lag0={mae[0].mean():.3f}, lag{best_k}={mae[best_k].mean():.3f} (raw units)")
     print(f"{'  per-episode best k':<28}{_dist(per_ep_best)} frames; "
           f"histogram {dict(sorted({k: per_ep_best.count(k) for k in set(per_ep_best)}.items()))}")
     gj = names.index("gripper")

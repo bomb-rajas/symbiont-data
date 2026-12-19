@@ -206,9 +206,11 @@ check                       result
 joint names                 match so101_6dof (after stripping .pos)
 robot_type vs registry      info.json says 'so100_follower'; registry id 'so101_6dof' (reported, not a bug)
 non-finite values           0 (state, action, timestamp)
-unit vs rad limits          ratio 51.12 (threshold 1.5) -> flagged=True (expected: values are degrees, so the rad expectation fires)
-unit vs deg limits          ratio 0.89 -> flagged=False -> degrees (consistent with so101 registry limits converted to degrees)
-per joint (degrees; limits are registry nominal values converted rad->deg):
+unit vs rad limits          ratio 51.12 (threshold 1.5) -> flagged=True -> rad expectation violated
+unit vs deg limits          ratio 0.89 -> flagged=False -> degree expectation not violated
+frames at exactly +-100     shoulder_lift action=12 state=0, elbow_flex action=58 state=0
+unit verdict                ambiguous: degrees vs normalized range (+-100)
+per joint (limit columns: registry rad limits converted to deg; unit ambiguous, so values are raw):
   joint               min      max   p99|q|   lim lo   lim hi  out-of-lim
   shoulder_pan     -92.65    88.10    87.86  -110.01   110.01           0
   shoulder_lift    -98.91     8.79    98.83  -100.27   100.27           0
@@ -216,12 +218,13 @@ per joint (degrees; limits are registry nominal values converted rad->deg):
   wrist_flex        34.04    98.64    95.73   -95.11    95.11         185
   wrist_roll       -92.28   -20.20    92.19  -156.99   162.72           0
   gripper            1.21    32.68    31.07     0.00   100.27           0
+out-of-lim counts are an artefact of the unit ambiguity (limits are in deg, data may be normalized), not a finding
 timestamp non-monotonic     0
 timestamp duplicates        0
 timestamp dropped frames    0 (episodes flagged: 0)
 dt vs 1/fps                 median dt 0.033333s (1/fps=0.033333), max |dt-1/fps| 5.09e-07s (float32 timestamps)
 episode start t0            max |t[0]| 0.00e+00s
-action vs state lag         best k=4 frames (133 ms); mean MAE lag0=2.968 deg, lag4=0.861 deg
+action vs state lag         best k=4 frames (133 ms); mean MAE lag0=2.968, lag4=0.861 (raw units)
   per-episode best k        min 4 / median 4 / max 4 frames; histogram {4: 50}
   gripper best k            4 frames; MAE lag0=2.336, best=1.549
   per-joint best k          {'shoulder_pan': 4, 'shoulder_lift': 4, 'elbow_flex': 4, 'wrist_flex': 4, 'wrist_roll': 4, 'gripper': 4}
@@ -231,10 +234,10 @@ duration s per episode      min 6.10 / median 7.68 / max 10.20 (frames / fps)
 
 What the run shows:
 
-- Joint values are consistent with degrees. `info.json` declares no units; the degree reading comes from the task brief and from the ratio below. Against the registry limits in radians, the rad check flags (ratio 51.12). That is expected for degree data and is not a bug. Against the same limits converted to degrees, the ratio is 0.89 and the check passes.
-- The registry limits are nominal, not calibrated. Measured values exceed them on `elbow_flex` (4175 of 11939 frames) and `wrist_flex` (185 frames). These are reported as-is and not classified as errors.
+- Unit is ambiguous: degrees or a LeRobot-style normalized ±100 range. `info.json` declares no units. The rad expectation is violated: against the registry limits in radians the ratio is 51.12 (threshold 1.5). The degree expectation is not violated: against the same limits converted to degrees the ratio is 0.89. The data also fits a normalized range. `action` sits exactly on -100 for `shoulder_lift` (12 frames) and exactly on +100 for `elbow_flex` (58 frames). `state` never reaches ±100 (largest `|state|` is 99.37).
+- The `elbow_flex` out-of-limit count (4175 frames) is an artefact of the unit ambiguity, not a finding. It compares raw values with limits converted from radians to degrees. The `wrist_flex` count (185 frames) comes from the same comparison and has the same caveat. The registry limits are nominal, not calibrated.
 - No NaN values, no non-monotonic or duplicate timestamps, no dropped frames. Timestamp steps match 1/30 s to 5.09e-07 s, which is float32 precision.
-- Observed state follows action with a lag: the lag that minimizes MAE is 4 frames (133 ms) in all 50 episodes, for every joint. Mean MAE over joints is 2.968 deg at lag 0 and 0.861 deg at lag 4.
+- Observed state follows action with a lag: the lag that minimizes MAE is 4 frames (133 ms) in all 50 episodes, for every joint. Mean MAE over joints is 2.968 at lag 0 and 0.861 at lag 4, in raw units because the unit is ambiguous.
 - `info.json` declares `robot_type` `so100_follower`. The joint names match `so101_6dof` after stripping `.pos`. The report notes the difference and does not call it a bug.
 - The dataset has no `observation.ee_quat` column, so the quaternion detectors were not run on it.
 - Not validated against the `lerobot` library. All numbers come from this one dataset and one task.
