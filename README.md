@@ -64,7 +64,7 @@ Done means code and a passing test exist. Everything else is planned.
 - [ ] Validation against the `lerobot` library: not installed. `pip install --dry-run lerobot` resolved lerobot 0.7.1 and would pull torch 2.15.0, torchvision, opencv-python-headless and others; no numpy or pandas re-pin was listed. Kept as LeRobot-v3-style, not validated.
 - [x] Synthetic smooth episode generator (`make_episode`)
 - [x] Real LeRobot v3.0 reader `read_lerobot_v3` (list-typed columns, optional `observation.ee_quat`, episode boundaries from `meta/episodes` with cross-checks, clear errors for missing data or other versions). Tests use `write_v3` output; one test runs on the real dataset and skips when it is absent (`tests/test_lerobot_reader.py`)
-- [ ] `videos/<cam>/chunk-XXX/file-YYY.mp4` (no video directory is written)
+- [x] `videos/<cam>/chunk-XXX/file-YYY.mp4` read by `forensics/video.py` (ffprobe + ffmpeg CLI; checks only, nothing is written)
 - [ ] Canonical Parquet+JSON format (separate from LeRobot layout)
 - [ ] RLDS/OXE mirror adapter
 - [ ] Raw teleop CSV/JSON/MCAP ingester
@@ -189,58 +189,68 @@ Clean streams are never flagged up to 90 degrees. From 100 degrees the false-pos
 
 ## Real data
 
-Source: [`lerobot/svla_so101_pickplace`](https://huggingface.co/datasets/lerobot/svla_so101_pickplace), a LeRobot v3.0 dataset. The license is Apache-2.0 as stated by the dataset owner; this repo did not re-check it on the Hub page. The data is not committed (`/data/` is gitignored). Only `data/*` and `meta/*` are fetched, so the camera videos are not downloaded and are not read.
+Five LeRobot v3.0 datasets were used, all from the Hugging Face Hub under `lerobot/`: `svla_so101_pickplace`, `pusht`, `aloha_sim_insertion_human`, `koch_pick_place_1_lego`, `xarm_lift_medium`. Data is not committed (`/data/` is gitignored). The licences were not re-checked on the Hub pages.
 
-Download:
+Download (the whole dataset, including `videos/`, which the video checks need; no `--include` filter):
 
 ```bash
-hf download lerobot/svla_so101_pickplace --repo-type dataset --include "data/*" --include "meta/*" --local-dir data/svla_so101_pickplace
+hf download lerobot/svla_so101_pickplace --repo-type dataset --local-dir datasets/svla_so101_pickplace
 ```
 
-Run the report (`.venv/bin/python scripts/real_data_report.py`). Output, copied from the run:
+Single dataset: `.venv/bin/python scripts/real_data_report.py <dataset root>`. Output for `svla_so101_pickplace`, copied from the run:
 
 ```
-dataset: data/svla_so101_pickplace  codebase_version=v3.0  robot_type=so100_follower  fps=30
-episodes=50 frames=11939 tasks=['pink lego brick into the transparent box']
+dataset: svla_so101_pickplace  codebase_version=v3.0  robot_type=so100_follower  fps=30
+episodes=50 frames=11939 tasks=1 dof=6 ee_quat=absent
 check                       result
-joint names                 match so101_6dof (after stripping .pos)
-robot_type vs registry      info.json says 'so100_follower'; registry id 'so101_6dof' (reported, not a bug)
+joint names                 match so101_6dof
 non-finite values           0 (state, action, timestamp)
 unit vs rad limits          ratio 51.12 (threshold 1.5) -> flagged=True -> rad expectation violated
 unit vs deg limits          ratio 0.89 -> flagged=False -> degree expectation not violated
-frames at exactly +-100     shoulder_lift action=12 state=0, elbow_flex action=58 state=0
 unit verdict                ambiguous: degrees vs normalized range (+-100)
-per joint (limit columns: registry rad limits converted to deg; unit ambiguous, so values are raw):
-  joint               min      max   p99|q|   lim lo   lim hi  out-of-lim
-  shoulder_pan     -92.65    88.10    87.86  -110.01   110.01           0
-  shoulder_lift    -98.91     8.79    98.83  -100.27   100.27           0
-  elbow_flex        16.81    99.37    99.28   -96.83    96.83        4175
-  wrist_flex        34.04    98.64    95.73   -95.11    95.11         185
-  wrist_roll       -92.28   -20.20    92.19  -156.99   162.72           0
-  gripper            1.21    32.68    31.07     0.00   100.27           0
-out-of-lim counts are an artefact of the unit ambiguity (limits are in deg, data may be normalized), not a finding
+frames at exactly +-100     shoulder_lift action=12 state=0, elbow_flex action=58 state=0
 timestamp non-monotonic     0
 timestamp duplicates        0
 timestamp dropped frames    0 (episodes flagged: 0)
-dt vs 1/fps                 median dt 0.033333s (1/fps=0.033333), max |dt-1/fps| 5.09e-07s (float32 timestamps)
-episode start t0            max |t[0]| 0.00e+00s
-action vs state lag         best k=4 frames (133 ms); mean MAE lag0=2.968, lag4=0.861 (raw units)
-  per-episode best k        min 4 / median 4 / max 4 frames; histogram {4: 50}
-  gripper best k            4 frames; MAE lag0=2.336, best=1.549
-  per-joint best k          {'shoulder_pan': 4, 'shoulder_lift': 4, 'elbow_flex': 4, 'wrist_flex': 4, 'wrist_roll': 4, 'gripper': 4}
+dt vs 1/fps                 median dt 0.033333s (1/fps=0.033333), max |dt-1/fps| 5.09e-07s
+action vs state lag         best k=4 frames (133 ms), MAE lag0=2.968, best=0.861 (raw units, max_lag used 15)
+  per-episode median k      4 frames
 frames per episode          min 183 / median 230 / max 306
 duration s per episode      min 6.10 / median 7.68 / max 10.20 (frames / fps)
+video observation.images.side (1 file(s))
+  codec / size / fps        av1 640x480 30 fps (declared)
+  frames                    decoded 11939 vs meta 11939, episodes with count mismatch 0
+  drift / span / frozen     max drift 0.001 ms, max span err 2.66e-14 s, frozen median 0.076 max 0.136 (exact-equality lower bound)
+video observation.images.up (1 file(s))
+  codec / size / fps        av1 640x480 30 fps (declared)
+  frames                    decoded 11939 vs meta 11939, episodes with count mismatch 0
+  drift / span / frozen     max drift 0.001 ms, max span err 2.66e-14 s, frozen median 0.000 max 0.000 (exact-equality lower bound)
 ```
 
-What the run shows:
+All five, one table: `.venv/bin/python scripts/multi_dataset_report.py [datasets_dir]` (default `datasets/` next to the repo). Pasted from the run:
 
-- Unit is ambiguous: degrees or a LeRobot-style normalized ±100 range. `info.json` declares no units. The rad expectation is violated: against the registry limits in radians the ratio is 51.12 (threshold 1.5). The degree expectation is not violated: against the same limits converted to degrees the ratio is 0.89. The data also fits a normalized range. `action` sits exactly on -100 for `shoulder_lift` (12 frames) and exactly on +100 for `elbow_flex` (58 frames). `state` never reaches ±100 (largest `|state|` is 99.37).
-- The `elbow_flex` out-of-limit count (4175 frames) is an artefact of the unit ambiguity, not a finding. It compares raw values with limits converted from radians to degrees. The `wrist_flex` count (185 frames) comes from the same comparison and has the same caveat. The registry limits are nominal, not calibrated.
-- No NaN values, no non-monotonic or duplicate timestamps, no dropped frames. Timestamp steps match 1/30 s to 5.09e-07 s, which is float32 precision.
-- Observed state follows action with a lag: the lag that minimizes MAE is 4 frames (133 ms) in all 50 episodes, for every joint. Mean MAE over joints is 2.968 at lag 0 and 0.861 at lag 4, in raw units because the unit is ambiguous.
-- `info.json` declares `robot_type` `so100_follower`. The joint names match `so101_6dof` after stripping `.pos`. The report notes the difference and does not call it a bug.
-- The dataset has no `observation.ee_quat` column, so the quaternion detectors were not run on it.
-- Not validated against the `lerobot` library. All numbers come from this one dataset and one task.
+| dataset | robot_type | dof | fps | episodes | frames | non-finite | timestamp issues | action-state best k | action semantics | video streams (codec) | video count-mismatch eps | max drift ms | frozen max; video issues |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| aloha_sim_insertion_human | aloha | 14 | 50 | 50 | 25000 | 0 | 0 (flagged eps 0) | 3 (60 ms) | ranges overlap | 1 (av1) | 0 | 0.000 | 0.222; issues 0 |
+| koch_pick_place_1_lego | unknown | 6 | 30 | 102 | 39693 | 0 | 0 (flagged eps 0) | 3 (100 ms) | ranges overlap | 2 (av1) | 0 | 0.001 | 0.066; issues 0 |
+| pusht | unknown | 2 | 10 | 206 | 25650 | 0 | 0 (flagged eps 0) | 2 (200 ms) | ranges overlap | 1 (av1) | 0 | 0.001 | 0.132; issues 0 |
+| svla_so101_pickplace | so100_follower | 6 | 30 | 50 | 11939 | 0 | 0 (flagged eps 0) | 4 (133 ms) | ranges overlap | 2 (av1) | 0 | 0.001 | 0.136; issues 0 |
+| xarm_lift_medium | unknown | 4 | 15 | 800 | 20000 | 0 | 0 (flagged eps 0) | 1 (67 ms) | unconfirmed (ranges disjoint) | 1 (av1) | 0 | 0.033 | 0.042; issues 0 |
+
+How to read it:
+
+- `max drift ms` is the largest |pts - (from_timestamp + t)| over all episodes of a video file, measured on decoded frame times. The `frozen` column is the share of consecutive decoded frames whose gray Y plane is byte-identical after decoding. Lossy AV1 rarely gives exact repeats, so this is a lower bound on frozen frames, not a count of them.
+- `action semantics` is computed: `ranges overlap` when each joint's action and state ranges intersect, `unconfirmed (ranges disjoint)` otherwise. For `xarm_lift_medium` the ranges are disjoint, so its lag figure is not interpreted.
+- `action-state best k` is the lag in frames that minimises mean absolute error between action and later state, capped at 15 frames or the shortest episode minus one. It is a relative lag estimate, not a latency measurement.
+- Units: no dataset's `info.json` declares a joint unit. The SVLA unit check is ambiguous (degrees or a normalised ±100 range), and the other four have no registry embodiment, so their unit verdict is `unconfirmed`.
+- Video: codec, size and fps are checked against `info.json` only where `video_info` is declared (only `svla_so101_pickplace` declares it, so the other datasets print `not declared`). Resolution for the others comes from the feature shape.
+
+Honest limits:
+
+- Video frame counts and timestamps were checked against metadata; pixel content was not compared with any reference, so a visually wrong but well-timed video would pass.
+- Frozen-frame detection is exact byte equality on decoded frames; it does not detect near-duplicates.
+- The lag figure assumes action leads state. It has not been checked against a hardware latency measurement.
+- Not validated against the `lerobot` library. Each number comes from the one run above on these five datasets.
 
 ## External runtime status
 
@@ -265,5 +275,8 @@ scripts/run_fault_injection.py             benchmark tables and PNGs
 scripts/quat_failure_region.py             quaternion misfire sweep over clean rotation angles
 src/symbiont_data/ingest/lerobot_reader.py  read_lerobot_v3() (real LeRobot v3.0 files)
 scripts/real_data_report.py                real-data forensics report (exit 0 if data absent)
+scripts/multi_dataset_report.py            markdown table over every dataset under datasets/
+src/symbiont_data/forensics/video.py       check_videos(): ffprobe/ffmpeg frame counts, timestamps, frozen frames
+src/symbiont_data/forensics/dataset_report.py  summarize(): all numbers for one dataset
 tests/                                     pytest suite
 ```

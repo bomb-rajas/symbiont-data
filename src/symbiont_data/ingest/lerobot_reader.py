@@ -25,7 +25,16 @@ def _matrix(col, width: int, name: str) -> np.ndarray:
     return arr.flatten().to_numpy().reshape(-1, width)
 
 
-def read_lerobot_v3(root) -> list[dict]:
+def joint_names(info: dict) -> list[str] | None:
+    """observation.state names: a list (svla) or {"motors": [...]} (koch, aloha, pusht, xarm); None if absent."""
+    names = info["features"]["observation.state"].get("names")
+    if isinstance(names, dict):
+        names = names.get("motors")
+    return list(names) if isinstance(names, list) else None
+
+
+def read_meta(root) -> tuple[dict, pd.DataFrame]:
+    """info.json (version-checked) and the episode table from meta/episodes, sorted by episode_index."""
     root = Path(root)
     info_path = root / "meta/info.json"
     if not info_path.is_file():
@@ -41,6 +50,12 @@ def read_lerobot_v3(root) -> list[dict]:
     meta = pd.concat([pd.read_parquet(p) for p in ep_files], ignore_index=True).sort_values("episode_index")
     if len(meta) != info["total_episodes"]:
         raise ValueError(f"{root}: meta/episodes has {len(meta)} rows, info.json says {info['total_episodes']}")
+    return info, meta
+
+
+def read_lerobot_v3(root) -> list[dict]:
+    root = Path(root)
+    info, meta = read_meta(root)
 
     tables = []
     for c, f in sorted({(int(c), int(f)) for c, f in zip(meta["data/chunk_index"], meta["data/file_index"])}):
@@ -50,8 +65,10 @@ def read_lerobot_v3(root) -> list[dict]:
         tables.append(pq.read_table(p))
     data = pa.concat_tables(tables)
 
-    names = info["features"]["observation.state"]["names"]
-    dof = len(names)
+    dof = int(info["features"]["observation.state"]["shape"][0])  # len(names) is 1 for {"motors": [...]} names
+    names = joint_names(info)
+    if names is not None and len(names) != dof:
+        raise ValueError(f"{root}: observation.state has {len(names)} names but shape says {dof}")
     # boundaries are global `index` ranges; sort once so each episode is a contiguous slice
     gidx = data["index"].to_numpy()
     order = np.argsort(gidx, kind="stable")

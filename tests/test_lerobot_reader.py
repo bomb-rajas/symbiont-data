@@ -7,7 +7,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
-from symbiont_data.ingest.lerobot_reader import read_lerobot_v3
+from symbiont_data.ingest.lerobot_reader import joint_names, read_lerobot_v3
 from symbiont_data.ingest.lerobot_v3 import read_v3, write_v3
 from symbiont_data.ingest.synthetic import make_episode
 from symbiont_data.registry import get
@@ -97,3 +97,33 @@ def test_real_dataset_if_present():
     assert len(eps) == 50
     assert sum(len(e["t"]) for e in eps) == 11939
     assert all(e["q"].shape[1] == 6 for e in eps)
+
+
+def _set_names(root, names):
+    info = json.loads((root / "meta/info.json").read_text())
+    info["features"]["observation.state"]["names"] = names
+    (root / "meta/info.json").write_text(json.dumps(info))
+
+
+def test_dict_names_form_uses_shape_for_dof(tmp_path):
+    # koch, aloha, pusht and xarm declare names as {"motors": [...]}; len(dict) is 1, so dof must come from shape
+    root, _ = _written(tmp_path)
+    _set_names(root, {"motors": [f"motor_{i}" for i in range(6)]})
+    back = read_lerobot_v3(root)
+    assert all(e["q"].shape[1] == 6 for e in back)
+    assert joint_names(json.loads((root / "meta/info.json").read_text())) == [f"motor_{i}" for i in range(6)]
+
+
+def test_absent_names_still_reads(tmp_path):
+    root, _ = _written(tmp_path)
+    _set_names(root, None)
+    back = read_lerobot_v3(root)
+    assert back[0]["q"].shape[1] == 6
+    assert joint_names(json.loads((root / "meta/info.json").read_text())) is None
+
+
+def test_names_count_mismatch_raises(tmp_path):
+    root, _ = _written(tmp_path)
+    _set_names(root, ["a", "b"])
+    with pytest.raises(ValueError, match="names"):
+        read_lerobot_v3(root)
